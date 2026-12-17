@@ -51,8 +51,9 @@ npm install
 ### Terminal 1 — Backend
 ```powershell
 cd backend
-.\.venv\Scripts\uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+.\.venv\Scripts\uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app
 ```
+*(Or omit `--reload` if your project lives inside OneDrive; `--reload-dir app` stops `WatchFiles` from reloading on `.venv` package files.)*
 
 ### Terminal 2 — Caregiver Web Dashboard (`http://localhost:5173`)
 ```powershell
