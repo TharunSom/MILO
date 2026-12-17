@@ -7,6 +7,15 @@ from app.config import get_settings
 from app.services.llm import ServiceNotConfiguredError, get_groq_client
 
 logger = logging.getLogger(__name__)
+_tts_http_client: httpx.AsyncClient | None = None
+
+
+def _get_tts_http_client() -> httpx.AsyncClient:
+    """Reuse persistent HTTP/2+TLS connection pool for low-latency ElevenLabs calls."""
+    global _tts_http_client
+    if _tts_http_client is None or _tts_http_client.is_closed:
+        _tts_http_client = httpx.AsyncClient(timeout=20.0)
+    return _tts_http_client
 
 
 def transcribe_audio_bytes(
@@ -62,7 +71,10 @@ async def synthesize_speech_bytes(text: str, language: str = "en") -> bytes:
     api_key = settings.elevenlabs_api_key.strip()
 
     if api_key:
-        voice_id = settings.elevenlabs_voice_id.strip() or "21m00Tcm4TlvDq8ikWAM"
+        if language == "kn":
+            voice_id = settings.elevenlabs_kannada_voice_id.strip() or "GZ06CDMlnfEWHVD8qkrc"
+        else:
+            voice_id = settings.elevenlabs_voice_id.strip() or "qXpMhyvQqiRxWQs4qSSB"
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
         headers = {
             "xi-api-key": api_key,
@@ -80,15 +92,15 @@ async def synthesize_speech_bytes(text: str, language: str = "en") -> bytes:
             },
         }
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(url, headers=headers, json=payload)
-                if response.status_code < 400 and response.content:
-                    return response.content
-                logger.warning(
-                    "ElevenLabs TTS returned %s (%s); falling back to Neural TTS.",
-                    response.status_code,
-                    response.text[:200],
-                )
+            client = _get_tts_http_client()
+            response = await client.post(url, headers=headers, json=payload)
+            if response.status_code < 400 and response.content:
+                return response.content
+            logger.warning(
+                "ElevenLabs TTS returned %s (%s); falling back to Neural TTS.",
+                response.status_code,
+                response.text[:200],
+            )
         except Exception as exc:
             logger.warning("ElevenLabs TTS request failed (%s); falling back to Neural TTS.", exc)
 

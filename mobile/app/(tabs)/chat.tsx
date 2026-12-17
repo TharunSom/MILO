@@ -12,19 +12,13 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from "expo-audio";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
   BookmarkPlus,
   ChevronLeft,
   Keyboard,
   Mic,
+  Pause,
   Send,
   Smile,
   Square,
@@ -35,7 +29,7 @@ import { HarmonicOrbStage } from "../../src/components/HarmonicOrbStage";
 import { MiloOrb } from "../../src/components/MiloOrb";
 import type { VoiceInteractionState } from "../../src/components/VoiceOrb";
 import { useMilo } from "../../src/context/MiloContext";
-import { miloApi, type ChatResponse, type ConversationTurn } from "../../src/lib/api";
+import { miloApi } from "../../src/lib/api";
 import { MILO_COLORS } from "../../src/theme/tokens";
 
 export default function TalkStudioScreen() {
@@ -46,102 +40,58 @@ export default function TalkStudioScreen() {
     orbExpression,
     orbSpeech,
     voiceSpeaking,
+    voiceMode,
+    conversationPhase,
+    micLevel,
+    wakeWordEnabled,
+    micPermissionGranted,
+    sendingChat,
+    conversationTurns,
+    storyCandidate,
+    safetyResource,
     setOrbState,
     speakCurrentSpeech,
+    sendChatTurn,
+    clearStoryCandidate,
+    startConversation,
+    stopActiveVoice,
+    submitOrInterruptVoice,
+    toggleWakeWord,
+    handleChatFocus,
+    handleChatBlur,
   } = useMilo();
 
-  const [turns, setTurns] = useState<ConversationTurn[]>([]);
   const [input, setInput] = useState("");
-  const [sending, setSending] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
-  const [storyCandidate, setStoryCandidate] = useState<ChatResponse["story_candidate"]>(null);
-  const [safetyResource, setSafetyResource] = useState<string | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const recorderState = useAudioRecorderState(recorder);
-
-  const loadHistory = useCallback(async () => {
-    if (!senior) return;
-    try {
-      const list = await miloApi.chatHistory(senior.id);
-      setTurns(list);
-    } catch {
-      // ignore initial offline
-    }
-  }, [senior]);
+  useFocusEffect(
+    useCallback(() => {
+      handleChatFocus();
+      return () => {
+        handleChatBlur();
+      };
+    }, [handleChatBlur, handleChatFocus])
+  );
 
   useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+    if (showTranscript) {
+      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100);
+    }
+  }, [conversationTurns.length, showTranscript]);
 
   const sendMessage = async (textToSend: string, isJokeReq = false) => {
-    if (!senior || !textToSend.trim() || sending) return;
-    const clean = textToSend.trim();
+    if (!textToSend.trim() || sendingChat) return;
     setInput("");
-    setSending(true);
-    setOrbState("think", "Thinking carefully...");
-
-    try {
-      const res = await miloApi.chat({
-        senior_id: senior.id,
-        message: clean,
-        language,
-        screen_context: "chat",
-        request_joke: isJokeReq,
-      });
-
-      setOrbState(res.orb_expression, res.reply, res.is_joke);
-      setStoryCandidate(res.story_candidate);
-      if (res.safety_triggered && res.support_resource) {
-        setSafetyResource(res.support_resource);
-      }
-      await loadHistory();
-      setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
-      void speakCurrentSpeech(res.reply, true);
-    } catch (err) {
-      setOrbState(
-        "care",
-        err instanceof Error ? err.message : "Add GEMINI_API_KEY in backend/.env to talk live."
-      );
-    } finally {
-      setSending(false);
-    }
+    await sendChatTurn(textToSend, isJokeReq);
+    setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
   };
 
-  const toggleVoiceRecording = async () => {
-    if (recorderState.isRecording) {
-      try {
-        await recorder.stop();
-        const uri = recorder.uri;
-        setOrbState("think", "Processing your voice...");
-        if (uri) {
-          const stt = await miloApi.transcribeAudio(uri, language);
-          if (stt.text) {
-            await sendMessage(stt.text);
-          } else {
-            setOrbState("calm", "I did not catch that clearly—tap the mic whenever you are ready.");
-          }
-        }
-      } catch (err) {
-        setOrbState("care", err instanceof Error ? err.message : "Voice transcription failed.");
-      }
-      return;
+  const openKeyboardMode = () => {
+    setShowTranscript(true);
+    if (voiceMode === "conversation" && !sendingChat && !voiceSpeaking) {
+      void stopActiveVoice(false);
     }
-
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert("Microphone Permission", "Please enable microphone access to speak with MILO.");
-      return;
-    }
-
-    await setAudioModeAsync({
-      allowsRecording: true,
-      playsInSilentMode: true,
-    });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-    setOrbState("listen", "I'm listening...");
   };
 
   const saveSuggestedStory = async () => {
@@ -156,16 +106,19 @@ export default function TalkStudioScreen() {
         extracted_by_ai: true,
         shared_with_family: false,
       });
-      setStoryCandidate(null);
+      clearStoryCandidate();
       setOrbState("laugh", "Saved safely to Memory Lane.", true);
     } catch (err) {
       Alert.alert("Could not save story", err instanceof Error ? err.message : "Error");
     }
   };
 
-  const voiceState: VoiceInteractionState = recorderState.isRecording
+  const isListening = conversationPhase === "listening";
+  const isProcessing = sendingChat || conversationPhase === "processing";
+
+  const voiceState: VoiceInteractionState = isListening
     ? "listening"
-    : sending
+    : isProcessing
       ? "processing"
       : voiceSpeaking
         ? "speaking"
@@ -173,16 +126,22 @@ export default function TalkStudioScreen() {
 
   const stateTitle =
     voiceState === "listening"
-      ? "I'm listening..."
+      ? "Listening — speak naturally"
       : voiceState === "processing"
         ? "Thinking..."
         : voiceState === "speaking"
           ? "Speaking..."
-          : orbExpression === "laugh"
-            ? "Laughing with you"
-            : "Ready when you are";
+          : voiceMode === "standby"
+            ? 'Say "Hey Milo" to wake'
+            : orbExpression === "laugh"
+              ? "Laughing with you"
+              : "Tap Mic to Talk";
 
-  const lastAssistantTurn = [...turns].reverse().find((t) => t.role === "assistant");
+  const lastAssistantTurn = [...conversationTurns]
+    .reverse()
+    .find((t) => t.role === "assistant");
+
+  const barMultipliers = [0.45, 0.8, 1.0, 0.75, 0.5];
 
   return (
     <LinearGradient colors={["#050B0C", "#0B1B1D", "#050B0C"]} style={{ flex: 1 }}>
@@ -193,41 +152,102 @@ export default function TalkStudioScreen() {
         >
           {/* Minimal Immersive Top Bar */}
           <View style={styles.topBar}>
-            <Pressable onPress={() => router.push("/(tabs)")} style={styles.topIconBtn}>
+            <Pressable
+              onPress={() => {
+                handleChatBlur();
+                router.push("/(tabs)");
+              }}
+              style={styles.topIconBtn}
+            >
               <ChevronLeft size={20} color={MILO_COLORS.ink} />
             </Pressable>
             <Text style={styles.topTitle}>Talk with Milo</Text>
-            <Pressable
-              onPress={() => void sendMessage("Tell me a short cheerful robot joke!", true)}
-              style={styles.jokeChip}
-            >
-              <Smile size={14} color={MILO_COLORS.goldGlow} />
-              <Text style={styles.jokeChipText}>Joke</Text>
-            </Pressable>
+            <View style={styles.topRightRow}>
+              <Pressable
+                onPress={() => {
+                  if (voiceMode === "conversation") {
+                    void stopActiveVoice(false);
+                  } else if (voiceMode === "standby") {
+                    void startConversation({ greet: false });
+                  } else {
+                    void toggleWakeWord();
+                  }
+                }}
+                style={[
+                  styles.wakeChip,
+                  voiceMode !== "off" && styles.wakeChipActive,
+                ]}
+              >
+                {voiceMode === "conversation" ? (
+                  <Pause size={12} color="#050B0C" />
+                ) : (
+                  <Mic size={12} color={voiceMode !== "off" ? "#050B0C" : MILO_COLORS.tealGlow} />
+                )}
+                <Text
+                  style={[
+                    styles.wakeChipText,
+                    voiceMode !== "off" && { color: "#050B0C" },
+                  ]}
+                >
+                  {voiceMode === "conversation"
+                    ? "Live · Pause"
+                    : voiceMode === "standby"
+                      ? "Standby"
+                      : "Paused"}
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => void sendMessage("Tell me a short cheerful robot joke!", true)}
+                style={styles.jokeChip}
+              >
+                <Smile size={14} color={MILO_COLORS.goldGlow} />
+                <Text style={styles.jokeChipText}>Joke</Text>
+              </Pressable>
+            </View>
           </View>
 
           {!showTranscript ? (
             <View style={styles.studioStage}>
               <HarmonicOrbStage state={voiceState} size={172}>
                 <MiloOrb
-                  expression={recorderState.isRecording ? "listen" : orbExpression}
+                  expression={isListening ? "listen" : orbExpression}
                   speaking={voiceSpeaking}
                   size={148}
                 />
               </HarmonicOrbStage>
 
               <View style={styles.statePill}>
+                {isListening && (
+                  <View style={styles.meterRow}>
+                    {barMultipliers.map((mult, idx) => (
+                      <View
+                        key={idx}
+                        style={[
+                          styles.meterBar,
+                          {
+                            height: Math.max(4, Math.round((4 + micLevel * 14) * mult)),
+                          },
+                        ]}
+                      />
+                    ))}
+                  </View>
+                )}
                 <Text style={styles.statePillText}>{stateTitle}</Text>
               </View>
 
               <Pressable
-                onPress={() => setShowTranscript(true)}
+                onPress={openKeyboardMode}
                 style={styles.captionCard}
               >
                 <Text style={styles.captionText} numberOfLines={4}>
-                  {lastAssistantTurn?.content || orbSpeech}
+                  {orbSpeech || lastAssistantTurn?.content}
                 </Text>
-                <Text style={styles.captionHint}>Tap to open conversation &amp; keyboard</Text>
+                <Text style={styles.captionHint}>
+                  {voiceMode === "conversation"
+                    ? "Hands-free active — pause briefly when done speaking · Tap for keyboard"
+                    : "Tap card to open conversation & keyboard"}
+                </Text>
               </Pressable>
             </View>
           ) : (
@@ -245,12 +265,12 @@ export default function TalkStudioScreen() {
                 style={{ flex: 1 }}
                 contentContainerStyle={styles.chatContent}
               >
-                {turns.length === 0 ? (
+                {conversationTurns.length === 0 ? (
                   <Text style={styles.emptyHistory}>
-                    Speak or type below—Milo remembers your stories, preferences, and jokes.
+                    Say "Hey Milo" or speak naturally—Milo remembers your stories, preferences, and jokes.
                   </Text>
                 ) : (
-                  turns.map((turn) => {
+                  conversationTurns.map((turn) => {
                     const isUser = turn.role === "user";
                     return (
                       <View
@@ -260,7 +280,12 @@ export default function TalkStudioScreen() {
                           isUser ? styles.userBubble : styles.botBubble,
                         ]}
                       >
-                        <Text style={[styles.msgText, isUser && { color: "#050B0C", fontWeight: "600" }]}>
+                        <Text
+                          style={[
+                            styles.msgText,
+                            isUser && { color: "#050B0C", fontWeight: "600" },
+                          ]}
+                        >
                           {turn.content}
                         </Text>
                       </View>
@@ -307,7 +332,7 @@ export default function TalkStudioScreen() {
               />
               <Pressable
                 onPress={() => void sendMessage(input)}
-                disabled={sending}
+                disabled={sendingChat}
                 style={styles.sendBtn}
               >
                 <Send size={18} color="#050B0C" />
@@ -318,7 +343,13 @@ export default function TalkStudioScreen() {
           {/* Studio 3-Button Control Dock above Floating Tab Bar */}
           <View style={styles.dock}>
             <Pressable
-              onPress={() => setShowTranscript((v) => !v)}
+              onPress={() => {
+                if (showTranscript) {
+                  setShowTranscript(false);
+                } else {
+                  openKeyboardMode();
+                }
+              }}
               style={styles.sideDockBtn}
               accessibilityLabel="Toggle keyboard and chat log"
             >
@@ -326,15 +357,23 @@ export default function TalkStudioScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => void toggleVoiceRecording()}
+              onPress={() => void submitOrInterruptVoice()}
               style={[
                 styles.mainMicBtn,
-                recorderState.isRecording && styles.mainMicActive,
+                (isListening || voiceSpeaking) && styles.mainMicActive,
               ]}
-              accessibilityLabel="Record voice"
+              accessibilityLabel={
+                voiceSpeaking
+                  ? "Stop speaking and listen"
+                  : isListening
+                    ? "Send voice now"
+                    : "Start hands-free voice conversation"
+              }
             >
-              {recorderState.isRecording ? (
+              {voiceSpeaking ? (
                 <Square size={22} color="#FFFFFF" />
+              ) : isListening ? (
+                <Send size={22} color="#FFFFFF" />
               ) : (
                 <Mic size={24} color="#050B0C" />
               )}
@@ -359,33 +398,50 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 6,
   },
   topIconBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
     backgroundColor: MILO_COLORS.glass,
     borderWidth: 1,
     borderColor: MILO_COLORS.glassBorder,
     alignItems: "center",
     justifyContent: "center",
   },
-  topTitle: { fontSize: 17, fontWeight: "700", color: MILO_COLORS.ink },
+  topTitle: { fontSize: 16, fontWeight: "700", color: MILO_COLORS.ink },
+  topRightRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  wakeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: MILO_COLORS.glassBorderBright,
+    backgroundColor: "rgba(46, 229, 181, 0.12)",
+  },
+  wakeChipActive: {
+    backgroundColor: MILO_COLORS.tealGlow,
+    borderColor: MILO_COLORS.tealGlow,
+  },
+  wakeChipText: { fontSize: 11.5, fontWeight: "700", color: MILO_COLORS.tealGlow },
   jokeChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
     borderColor: "rgba(251, 191, 36, 0.35)",
     backgroundColor: "rgba(251, 191, 36, 0.12)",
   },
-  jokeChipText: { fontSize: 12, fontWeight: "700", color: MILO_COLORS.goldGlow },
+  jokeChipText: { fontSize: 11.5, fontWeight: "700", color: MILO_COLORS.goldGlow },
   studioStage: {
     flex: 1,
     alignItems: "center",
@@ -394,12 +450,21 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   statePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
     paddingHorizontal: 18,
     paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: MILO_COLORS.glass,
     borderWidth: 1,
     borderColor: MILO_COLORS.glassBorderBright,
+  },
+  meterRow: { flexDirection: "row", alignItems: "center", gap: 2.5, height: 18 },
+  meterBar: {
+    width: 3,
+    borderRadius: 1.5,
+    backgroundColor: MILO_COLORS.tealGlow,
   },
   statePillText: { fontSize: 13.5, fontWeight: "600", color: MILO_COLORS.ink },
   captionCard: {

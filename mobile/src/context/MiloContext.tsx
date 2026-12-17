@@ -6,15 +6,47 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert } from "react-native";
+import { Alert, AppState } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  getRecordingPermissionsAsync,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from "expo-audio";
+import * as FileSystem from "expo-file-system/legacy";
+import { useRouter } from "expo-router";
 import {
   getSavedSeniorId,
   miloApi,
   setSavedSeniorId,
+  type ChatResponse,
+  type ConversationTurn,
   type OrbExpression,
   type SeniorProfile,
 } from "../lib/api";
-import { speakWithElevenLabs } from "../lib/audio";
+import { speakWithElevenLabs, stopMiloSpeech } from "../lib/audio";
+import {
+  isSleepCommand,
+  isWhisperSilenceHallucination,
+  MILO_VOICE_RECORDING_OPTIONS,
+  parseWakeWord,
+  sleepAckPhrase,
+  wakeAckPhrase,
+} from "../lib/wakeVoice";
+
+export type HandsFreeMode = "off" | "standby" | "conversation";
+export type ConversationPhase =
+  | "idle"
+  | "wake_listening"
+  | "listening"
+  | "processing"
+  | "speaking";
+
+const WAKE_ENABLED_KEY = "milo_wake_enabled";
+const MIC_PROMPTED_KEY = "milo_mic_prompted";
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 interface MiloContextValue {
   senior: SeniorProfile | null;
@@ -25,32 +57,128 @@ interface MiloContextValue {
   currentScreen: string;
   hopTrigger: number;
   voiceSpeaking: boolean;
-  refreshProfile: () => Promise<void>;
+  voiceMode: HandsFreeMode;
+  conversationPhase: ConversationPhase;
+  micLevel: number;
+  wakeWordEnabled: boolean;
+  micPermissionGranted: boolean;
+  sendingChat: boolean;
+  conversationTurns: ConversationTurn[];
+  storyCandidate: ChatResponse["story_candidate"];
+  safetyResource: string | null;
+  refreshProfile: () => Promise<SeniorProfile | null>;
   selectOrCreateSenior: (profile: SeniorProfile) => Promise<void>;
   toggleLanguage: () => Promise<void>;
   setOrbState: (expr: OrbExpression, speech?: string, hop?: boolean) => void;
   walkToScreen: (screen: string) => Promise<void>;
   askMiloJoke: () => Promise<void>;
   speakCurrentSpeech: (overrideText?: string, silentOnMissingKey?: boolean) => Promise<void>;
+  sendChatTurn: (text: string, isJokeReq?: boolean) => Promise<void>;
+  loadChatHistory: () => Promise<void>;
+  clearStoryCandidate: () => void;
+  toggleWakeWord: () => Promise<void>;
+  startConversation: (options?: { greet?: boolean; navigateToChat?: boolean }) => Promise<void>;
+  stopActiveVoice: (returnToStandby?: boolean) => Promise<void>;
+  submitOrInterruptVoice: () => Promise<void>;
+  handleChatFocus: () => void;
+  handleChatBlur: () => void;
   triggerSOS: () => Promise<void>;
 }
 
 const MiloContext = createContext<MiloContextValue | null>(null);
 
 export function MiloProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
+  const recorder = useAudioRecorder(MILO_VOICE_RECORDING_OPTIONS);
+
   const [senior, setSenior] = useState<SeniorProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [language, setLanguage] = useState<"en" | "kn">("en");
   const [orbExpression, setOrbExpression] = useState<OrbExpression>("calm");
   const [orbSpeech, setOrbSpeech] = useState(
-    "Hi there! I walk with you on every screen—tap me anytime to talk or share a joke!"
+    'Say "Hey Milo" anytime to talk hands-free, or tap Voice to hear me.'
   );
   const [currentScreen, setCurrentScreen] = useState("home");
   const [hopTrigger, setHopTrigger] = useState(0);
   const [voiceSpeaking, setVoiceSpeaking] = useState(false);
-  const speechSeqRef = useRef(0);
 
-  const refreshProfile = useCallback(async () => {
+  const [voiceMode, setVoiceModeState] = useState<HandsFreeMode>("off");
+  const [conversationPhase, setConversationPhase] = useState<ConversationPhase>("idle");
+  const [micLevel, setMicLevel] = useState(0);
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(true);
+  const [micPermissionGranted, setMicPermissionGranted] = useState(false);
+  const [sendingChat, setSendingChat] = useState(false);
+  const [conversationTurns, setConversationTurns] = useState<ConversationTurn[]>([]);
+  const [storyCandidate, setStoryCandidate] = useState<ChatResponse["story_candidate"]>(null);
+  const [safetyResource, setSafetyResource] = useState<string | null>(null);
+  const [appActive, setAppActive] = useState(true);
+  const [loopTick, setLoopTick] = useState(0);
+
+  // Refs prevent stale closures inside the continuous VAD capture loop
+  const seniorRef = useRef<SeniorProfile | null>(null);
+  const languageRef = useRef<"en" | "kn">("en");
+  const orbSpeechRef = useRef(orbSpeech);
+  const currentScreenRef = useRef("home");
+  const voiceModeRef = useRef<HandsFreeMode>("off");
+  const wakeEnabledRef = useRef(true);
+  const micPermissionRef = useRef(false);
+  const appActiveRef = useRef(true);
+  const speakingRef = useRef(false);
+  const processingRef = useRef(false);
+  const speechSeqRef = useRef(0);
+  const loopGenRef = useRef(0);
+  const manualForceSubmitRef = useRef(false);
+  const idleConvoWindowsRef = useRef(0);
+
+  seniorRef.current = senior;
+  languageRef.current = language;
+  orbSpeechRef.current = orbSpeech;
+  currentScreenRef.current = currentScreen;
+  voiceModeRef.current = voiceMode;
+  wakeEnabledRef.current = wakeWordEnabled;
+  micPermissionRef.current = micPermissionGranted;
+  appActiveRef.current = appActive;
+
+  const setVoiceMode = useCallback((next: HandsFreeMode) => {
+    voiceModeRef.current = next;
+    setVoiceModeState(next);
+    if (next === "conversation") {
+      idleConvoWindowsRef.current = 0;
+    }
+  }, []);
+
+  const stopRecorderSafely = useCallback(
+    async (deleteRecordedFile = true): Promise<string | null> => {
+      try {
+        const status = recorder.getStatus();
+        if (status.isRecording) {
+          await recorder.stop();
+        }
+        const uri = recorder.uri || status.url;
+        if (deleteRecordedFile && uri) {
+          void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          return null;
+        }
+        return uri || null;
+      } catch {
+        return null;
+      }
+    },
+    [recorder]
+  );
+
+  const loadChatHistory = useCallback(async (targetSeniorId?: string) => {
+    const sid = targetSeniorId || seniorRef.current?.id;
+    if (!sid) return;
+    try {
+      const list = await miloApi.chatHistory(sid);
+      setConversationTurns(list);
+    } catch {
+      // Preserve last loaded turns if offline
+    }
+  }, []);
+
+  const refreshProfile = useCallback(async (): Promise<SeniorProfile | null> => {
     setLoadingProfile(true);
     try {
       const savedId = await getSavedSeniorId();
@@ -58,8 +186,12 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         try {
           const found = await miloApi.getSenior(savedId);
           setSenior(found);
-          setLanguage(found.preferred_language === "kn" ? "kn" : "en");
-          return;
+          seniorRef.current = found;
+          const nextLang = found.preferred_language === "kn" ? "kn" : "en";
+          setLanguage(nextLang);
+          languageRef.current = nextLang;
+          void loadChatHistory(found.id);
+          return found;
         } catch {
           // Saved ID may not exist on a fresh database; check existing profiles
         }
@@ -68,26 +200,97 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       if (list.length > 0) {
         await setSavedSeniorId(list[0].id);
         setSenior(list[0]);
-        setLanguage(list[0].preferred_language === "kn" ? "kn" : "en");
-      } else {
-        setSenior(null);
+        seniorRef.current = list[0];
+        const nextLang = list[0].preferred_language === "kn" ? "kn" : "en";
+        setLanguage(nextLang);
+        languageRef.current = nextLang;
+        void loadChatHistory(list[0].id);
+        return list[0];
       }
-    } catch {
-      // Backend might still be starting or offline; keep null gracefully
+      setSenior(null);
+      seniorRef.current = null;
+      return null;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : "Cannot reach MILO backend. Make sure the server is running.";
+      setOrbSpeech(msg);
+      return null;
     } finally {
       setLoadingProfile(false);
     }
-  }, []);
+  }, [loadChatHistory]);
 
   useEffect(() => {
     void refreshProfile();
   }, [refreshProfile]);
 
-  const selectOrCreateSenior = useCallback(async (profile: SeniorProfile) => {
-    await setSavedSeniorId(profile.id);
-    setSenior(profile);
-    setLanguage(profile.preferred_language === "kn" ? "kn" : "en");
-  }, []);
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      const active = state === "active";
+      appActiveRef.current = active;
+      setAppActive(active);
+      if (!active) {
+        loopGenRef.current += 1;
+        void stopRecorderSafely(true);
+        setMicLevel(0);
+        setConversationPhase("idle");
+      } else {
+        setLoopTick((n) => n + 1);
+      }
+    });
+    return () => sub.remove();
+  }, [stopRecorderSafely]);
+
+  // Initialize hands-free wake preference & microphone readiness once profile is ready
+  useEffect(() => {
+    if (!senior) return;
+    let cancelled = false;
+    const initWake = async () => {
+      const storedPref = await AsyncStorage.getItem(WAKE_ENABLED_KEY);
+      const wantWake = storedPref !== "false";
+      if (!cancelled) {
+        setWakeWordEnabled(wantWake);
+        wakeEnabledRef.current = wantWake;
+      }
+
+      const perm = await getRecordingPermissionsAsync();
+      let granted = perm.granted;
+      if (!granted && wantWake && perm.canAskAgain) {
+        const alreadyPrompted = await AsyncStorage.getItem(MIC_PROMPTED_KEY);
+        if (!alreadyPrompted) {
+          await AsyncStorage.setItem(MIC_PROMPTED_KEY, "true");
+          const req = await requestRecordingPermissionsAsync();
+          granted = req.granted;
+        }
+      }
+      if (cancelled) return;
+      setMicPermissionGranted(granted);
+
+      if (granted && wantWake && voiceModeRef.current === "off") {
+        setVoiceMode("standby");
+        setLoopTick((n) => n + 1);
+      }
+    };
+    void initWake();
+    return () => {
+      cancelled = true;
+    };
+  }, [senior, setVoiceMode]);
+
+  const selectOrCreateSenior = useCallback(
+    async (profile: SeniorProfile) => {
+      await setSavedSeniorId(profile.id);
+      setSenior(profile);
+      seniorRef.current = profile;
+      const nextLang = profile.preferred_language === "kn" ? "kn" : "en";
+      setLanguage(nextLang);
+      languageRef.current = nextLang;
+      void loadChatHistory(profile.id);
+    },
+    [loadChatHistory]
+  );
 
   const setOrbState = useCallback(
     (expr: OrbExpression, speech?: string, hop = false) => {
@@ -98,98 +301,605 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const walkToScreen = useCallback(
-    async (screen: string) => {
-      setCurrentScreen(screen);
-      setHopTrigger((n) => n + 1);
-      setOrbExpression("hop");
-
-      if (!senior) return;
-      try {
-        const res = await miloApi.walkthrough(senior.id, screen, language);
-        setOrbSpeech(res.guidance);
-        setTimeout(() => {
-          setOrbExpression(res.orb_expression === "hop" ? "calm" : res.orb_expression);
-        }, 700);
-      } catch {
-        setTimeout(() => setOrbExpression("calm"), 600);
-      }
-    },
-    [language, senior]
-  );
-
-  const toggleLanguage = useCallback(async () => {
-    const nextLang: "en" | "kn" = language === "en" ? "kn" : "en";
-    setLanguage(nextLang);
-    if (senior) {
-      try {
-        const updated = await miloApi.updateSenior(senior.id, {
-          preferred_language: nextLang,
-        });
-        setSenior(updated);
-      } catch {
-        // Local toggle still updates UI language cleanly
-      }
-    }
-    setOrbState(
-      "hop",
-      nextLang === "kn"
-        ? "ಭಾಷೆಯನ್ನು ಕನ್ನಡಕ್ಕೆ ಬದಲಾಯಿಸಲಾಗಿದೆ! (Kannada preview active)"
-        : "Switched to English! How can I brighten your day?",
-      true
-    );
-  }, [language, senior, setOrbState]);
-
   const speakCurrentSpeech = useCallback(
     async (overrideText?: string, silentOnMissingKey = false) => {
-      const target = overrideText || orbSpeech;
-      if (!target.trim()) return;
+      const target = (overrideText || orbSpeechRef.current).trim();
+      if (!target) return;
+
       const seq = ++speechSeqRef.current;
+      loopGenRef.current += 1;
+      speakingRef.current = true;
       setVoiceSpeaking(true);
+      setMicLevel(0);
+      setConversationPhase("speaking");
       setOrbExpression((prev) => (prev === "laugh" || prev === "care" ? prev : "listen"));
+
+      // Release recorder cleanly before speaking so output uses loud main speaker without echo
+      await stopRecorderSafely(true);
+
       try {
-        await speakWithElevenLabs(target, language);
+        await speakWithElevenLabs(target, languageRef.current);
       } catch (err) {
         if (seq !== speechSeqRef.current) return;
         const msg = err instanceof Error ? err.message : "Voice playback unavailable.";
         if (!silentOnMissingKey || !msg.includes("ELEVENLABS_API_KEY")) {
-          Alert.alert("Voice Playback", msg);
+          if (voiceModeRef.current === "off") {
+            Alert.alert("Voice Playback", msg);
+          } else {
+            setOrbSpeech(`${target}\n(Voice error: ${msg})`);
+          }
         }
       } finally {
         if (seq === speechSeqRef.current) {
+          await sleep(260);
+          speakingRef.current = false;
           setVoiceSpeaking(false);
-          setOrbExpression("calm");
+          setOrbExpression((prev) => (prev === "care" ? "care" : "calm"));
+          if (!processingRef.current && voiceModeRef.current === "conversation") {
+            setConversationPhase("listening");
+          } else if (!processingRef.current) {
+            setConversationPhase(
+              voiceModeRef.current === "standby" ? "wake_listening" : "idle"
+            );
+          }
+          setLoopTick((n) => n + 1);
         }
       }
     },
-    [language, orbSpeech]
+    [stopRecorderSafely]
+  );
+
+  const sendChatTurn = useCallback(
+    async (textToSend: string, isJokeReq = false) => {
+      const clean = textToSend.trim();
+      if (!clean || processingRef.current) return;
+
+      let activeSenior = seniorRef.current;
+      if (!activeSenior) {
+        activeSenior = await refreshProfile();
+      }
+      if (!activeSenior) {
+        setOrbState(
+          "care",
+          "I couldn't connect to the backend yet. Please check that the server is running and reload."
+        );
+        return;
+      }
+
+      loopGenRef.current += 1;
+      processingRef.current = true;
+      setSendingChat(true);
+      setConversationPhase("processing");
+      setMicLevel(0);
+      await stopRecorderSafely(true);
+
+      const optimisticTurn: ConversationTurn = {
+        id: `local-${Date.now()}`,
+        role: "user",
+        content: clean,
+        language: languageRef.current,
+        screen_context: currentScreenRef.current,
+        orb_expression: "listen",
+        is_joke: false,
+        safety_flagged: false,
+        created_at: new Date().toISOString(),
+      };
+      setConversationTurns((prev) => [...prev, optimisticTurn]);
+
+      setOrbState(
+        "think",
+        isJokeReq ? "Cooking up a fresh robot joke for you..." : "Thinking carefully...",
+        false
+      );
+
+      try {
+        const res = await miloApi.chat({
+          senior_id: activeSenior.id,
+          message: clean,
+          language: languageRef.current,
+          screen_context: currentScreenRef.current,
+          request_joke: isJokeReq,
+        });
+
+        setOrbState(res.orb_expression || "calm", res.reply, res.is_joke);
+        setStoryCandidate(res.story_candidate);
+        if (res.safety_triggered && res.support_resource) {
+          setSafetyResource(res.support_resource);
+        }
+        await loadChatHistory(activeSenior.id);
+        // Set speaking lock BEFORE clearing processing lock so VAD never restarts prematurely
+        speakingRef.current = true;
+        processingRef.current = false;
+        setSendingChat(false);
+        await speakCurrentSpeech(res.reply, true);
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Could not reach MILO AI backend right now.";
+        setOrbState("care", msg);
+      } finally {
+        processingRef.current = false;
+        setSendingChat(false);
+        if (!speakingRef.current) {
+          setLoopTick((n) => n + 1);
+        }
+      }
+    },
+    [loadChatHistory, refreshProfile, setOrbState, speakCurrentSpeech, stopRecorderSafely]
   );
 
   const askMiloJoke = useCallback(async () => {
-    if (!senior) return;
-    setOrbState("think", "Cooking up a fresh robot joke for you...", false);
-    try {
-      const res = await miloApi.chat({
-        senior_id: senior.id,
-        message: "Tell me a short, clean, cheerful robot joke!",
-        language,
-        screen_context: currentScreen,
-        request_joke: true,
-      });
-      setOrbState(res.orb_expression || "laugh", res.reply, true);
-      void speakCurrentSpeech(res.reply, true);
-    } catch (err) {
-      setOrbState(
-        "care",
-        err instanceof Error ? err.message : "Add GEMINI_API_KEY in backend/.env for live AI jokes."
-      );
+    await sendChatTurn("Tell me a short, clean, cheerful robot joke!", true);
+  }, [sendChatTurn]);
+
+  const walkToScreen = useCallback(
+    async (screen: string) => {
+      const isVoiceBusy = () =>
+        voiceModeRef.current === "conversation" ||
+        processingRef.current ||
+        speakingRef.current;
+
+      setCurrentScreen(screen);
+      currentScreenRef.current = screen;
+      setHopTrigger((n) => n + 1);
+      if (isVoiceBusy()) {
+        return;
+      }
+      setOrbExpression("hop");
+
+      const activeSenior = seniorRef.current;
+      if (!activeSenior) return;
+      try {
+        const res = await miloApi.walkthrough(activeSenior.id, screen, languageRef.current);
+        if (!isVoiceBusy()) {
+          setOrbSpeech(res.guidance);
+          setTimeout(() => {
+            if (!speakingRef.current && !processingRef.current) {
+              setOrbExpression(res.orb_expression === "hop" ? "calm" : res.orb_expression);
+            }
+          }, 700);
+        }
+      } catch {
+        setTimeout(() => {
+          if (!speakingRef.current && !processingRef.current) {
+            setOrbExpression("calm");
+          }
+        }, 600);
+      }
+    },
+    []
+  );
+
+  const toggleLanguage = useCallback(async () => {
+    const nextLang: "en" | "kn" = languageRef.current === "en" ? "kn" : "en";
+    setLanguage(nextLang);
+    languageRef.current = nextLang;
+    const activeSenior = seniorRef.current;
+    if (activeSenior) {
+      try {
+        const updated = await miloApi.updateSenior(activeSenior.id, {
+          preferred_language: nextLang,
+        });
+        setSenior(updated);
+        seniorRef.current = updated;
+      } catch {
+        // Local toggle still updates UI language cleanly
+      }
     }
-  }, [currentScreen, language, senior, setOrbState, speakCurrentSpeech]);
+    const line =
+      nextLang === "kn"
+        ? "ಭಾಷೆಯನ್ನು ಕನ್ನಡಕ್ಕೆ ಬದಲಾಯಿಸಲಾಗಿದೆ! ಈಗ ಕನ್ನಡದಲ್ಲಿ ಮಾತನಾಡಿ."
+        : "Switched to English! How can I brighten your day?";
+    setOrbState("hop", line, true);
+    void speakCurrentSpeech(line, true);
+  }, [setOrbState, speakCurrentSpeech]);
+
+  const ensureMicPermission = useCallback(async (): Promise<boolean> => {
+    const perm = await requestRecordingPermissionsAsync();
+    setMicPermissionGranted(perm.granted);
+    if (!perm.granted) {
+      Alert.alert(
+        "Microphone Permission Needed",
+        'Please allow microphone access so you can say "Hey Milo" and have hands-free voice conversations.'
+      );
+      return false;
+    }
+    return true;
+  }, []);
+
+  const toggleWakeWord = useCallback(async () => {
+    if (wakeEnabledRef.current && voiceModeRef.current !== "off") {
+      await AsyncStorage.setItem(WAKE_ENABLED_KEY, "false");
+      setWakeWordEnabled(false);
+      wakeEnabledRef.current = false;
+      loopGenRef.current += 1;
+      setVoiceMode("off");
+      setConversationPhase("idle");
+      setMicLevel(0);
+      await stopMiloSpeech();
+      await stopRecorderSafely(true);
+      setOrbState("calm", 'Hands-free listening paused. Tap "Hey Milo" anytime to turn it back on.');
+      return;
+    }
+
+    const granted = await ensureMicPermission();
+    if (!granted) return;
+
+    await AsyncStorage.setItem(WAKE_ENABLED_KEY, "true");
+    setWakeWordEnabled(true);
+    wakeEnabledRef.current = true;
+    setVoiceMode("standby");
+    setOrbState("listen", 'Listening for "Hey Milo" — just call my name anytime!', true);
+    setLoopTick((n) => n + 1);
+  }, [ensureMicPermission, setOrbState, setVoiceMode, stopRecorderSafely]);
+
+  const startConversation = useCallback(
+    async (options?: { greet?: boolean; navigateToChat?: boolean }) => {
+      const granted = await ensureMicPermission();
+      if (!granted) return;
+
+      micPermissionRef.current = true;
+      await AsyncStorage.setItem(WAKE_ENABLED_KEY, "true");
+      setWakeWordEnabled(true);
+      wakeEnabledRef.current = true;
+
+      if (options?.navigateToChat) {
+        router.push("/(tabs)/chat");
+      }
+
+      setVoiceMode("conversation");
+      if (options?.greet) {
+        const ack = wakeAckPhrase(languageRef.current, seniorRef.current?.preferred_name);
+        setOrbState("hop", ack, true);
+        await speakCurrentSpeech(ack, true);
+      } else {
+        setOrbState("listen", "I'm listening — speak naturally and pause when done.", false);
+        setConversationPhase("listening");
+        setLoopTick((n) => n + 1);
+      }
+    },
+    [ensureMicPermission, router, setOrbState, setVoiceMode, speakCurrentSpeech]
+  );
+
+  const stopActiveVoice = useCallback(
+    async (returnToStandby = false) => {
+      loopGenRef.current += 1;
+      manualForceSubmitRef.current = false;
+      await stopMiloSpeech();
+      await stopRecorderSafely(true);
+      speakingRef.current = false;
+      processingRef.current = false;
+      setVoiceSpeaking(false);
+      setSendingChat(false);
+      setMicLevel(0);
+      const nextMode: HandsFreeMode =
+        returnToStandby && wakeEnabledRef.current && micPermissionRef.current
+          ? "standby"
+          : "off";
+      setVoiceMode(nextMode);
+      setConversationPhase(nextMode === "standby" ? "wake_listening" : "idle");
+      setOrbState(
+        "calm",
+        nextMode === "standby"
+          ? 'On standby — just say "Hey Milo" whenever you want to talk.'
+          : "Voice paused — tap Mic anytime to talk."
+      );
+      if (nextMode === "standby") {
+        setLoopTick((n) => n + 1);
+      }
+    },
+    [setOrbState, setVoiceMode, stopRecorderSafely]
+  );
+
+  const submitOrInterruptVoice = useCallback(async () => {
+    if (speakingRef.current) {
+      await stopMiloSpeech();
+      speakingRef.current = false;
+      setVoiceSpeaking(false);
+      if (voiceModeRef.current === "conversation") {
+        setConversationPhase("listening");
+        setLoopTick((n) => n + 1);
+      }
+      return;
+    }
+
+    if (voiceModeRef.current === "conversation" && !processingRef.current) {
+      manualForceSubmitRef.current = true;
+      return;
+    }
+
+    await startConversation({ greet: false });
+  }, [startConversation]);
+
+  const handleChatFocus = useCallback(() => {
+    void loadChatHistory();
+    if (
+      micPermissionRef.current &&
+      wakeEnabledRef.current &&
+      voiceModeRef.current === "standby"
+    ) {
+      setVoiceMode("conversation");
+      setOrbState("listen", "I'm listening — speak naturally and pause when done.", false);
+      setConversationPhase("listening");
+      setLoopTick((n) => n + 1);
+    }
+  }, [loadChatHistory, setOrbState, setVoiceMode]);
+
+  const handleChatBlur = useCallback(() => {
+    if (
+      voiceModeRef.current === "conversation" &&
+      !speakingRef.current &&
+      !processingRef.current
+    ) {
+      loopGenRef.current += 1;
+      void stopRecorderSafely(true);
+      setMicLevel(0);
+      if (wakeEnabledRef.current && micPermissionRef.current) {
+        setVoiceMode("standby");
+        setConversationPhase("wake_listening");
+        setLoopTick((n) => n + 1);
+      } else {
+        setVoiceMode("off");
+        setConversationPhase("idle");
+      }
+    }
+  }, [setVoiceMode, stopRecorderSafely]);
+
+  // Unified Continuous VAD Capture Loop (Wake Standby & Active Human Conversation)
+  useEffect(() => {
+    const mode = voiceMode;
+    if (
+      !senior ||
+      !appActive ||
+      !micPermissionGranted ||
+      mode === "off" ||
+      speakingRef.current ||
+      processingRef.current
+    ) {
+      if (mode === "off" && !speakingRef.current && !processingRef.current) {
+        setConversationPhase("idle");
+        setMicLevel(0);
+      }
+      return;
+    }
+
+    const gen = ++loopGenRef.current;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let loopRunning = true;
+
+    const clearTimer = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+
+    const runCycle = async () => {
+      if (!loopRunning || gen !== loopGenRef.current) return;
+
+      await stopRecorderSafely(true);
+      if (!loopRunning || gen !== loopGenRef.current) return;
+
+      try {
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+          interruptionMode: "doNotMix",
+        });
+        await recorder.prepareToRecordAsync(MILO_VOICE_RECORDING_OPTIONS);
+        if (!loopRunning || gen !== loopGenRef.current) return;
+        recorder.record();
+      } catch {
+        // Retry cleanly on next tick if audio hardware is settling
+        await sleep(500);
+        if (loopRunning && gen === loopGenRef.current) {
+          setLoopTick((n) => n + 1);
+        }
+        return;
+      }
+
+      setConversationPhase(mode === "conversation" ? "listening" : "wake_listening");
+      manualForceSubmitRef.current = false;
+
+      let noiseFloorDb = -52;
+      let speechActive = false;
+      let voicedFrames = 0;
+      let lastSpeechAt = Date.now();
+      let noMeterPolls = 0;
+      let finishing = false;
+
+      pollTimer = setInterval(() => {
+        if (finishing) return;
+        if (!loopRunning || gen !== loopGenRef.current) {
+          clearTimer();
+          return;
+        }
+
+        const st = recorder.getStatus();
+        if (!st.isRecording) return;
+
+        const now = Date.now();
+        const meter = st.metering;
+
+        if (typeof meter === "number") {
+          noMeterPolls = 0;
+          const levelNorm = Math.max(0, Math.min(1, (meter + 58) / 42));
+          setMicLevel(levelNorm);
+
+          // Only adapt ambient floor on genuine quiet frames so immediate follow-up speech isn't masked
+          if (!speechActive && meter <= -40) {
+            noiseFloorDb = Math.max(-70, Math.min(-40, noiseFloorDb * 0.8 + meter * 0.2));
+          }
+          const thresholdDb = Math.max(-42, Math.min(-28, noiseFloorDb + 9));
+          if (meter > thresholdDb) {
+            voicedFrames += 1;
+            lastSpeechAt = now;
+            if (voicedFrames >= 2) {
+              speechActive = true;
+            }
+          }
+        } else {
+          noMeterPolls += 1;
+        }
+
+        const forcedSubmit = manualForceSubmitRef.current;
+        if (forcedSubmit) {
+          manualForceSubmitRef.current = false;
+        }
+
+        // Handle standby vs active conversation end-of-utterance windows
+        let action: "recycle" | "transcribe" | null = null;
+
+        if (forcedSubmit && st.durationMillis >= 350) {
+          action = "transcribe";
+        } else if (mode === "standby") {
+          if (
+            speechActive &&
+            (now - lastSpeechAt >= 750 || st.durationMillis >= 8000)
+          ) {
+            action = "transcribe";
+          } else if (!speechActive && st.durationMillis >= 3600) {
+            action = "recycle";
+          }
+        } else {
+          // Active human-like conversation mode
+          if (
+            speechActive &&
+            (now - lastSpeechAt >= 850 || st.durationMillis >= 10000)
+          ) {
+            action = "transcribe";
+          } else if (noMeterPolls >= 28 && st.durationMillis >= 4000) {
+            // Fallback for Android devices where hardware metering is unavailable
+            action = "transcribe";
+          } else if (!speechActive && st.durationMillis >= 10000) {
+            action = "recycle";
+          }
+        }
+
+        if (!action) return;
+
+        finishing = true;
+        clearTimer();
+        setMicLevel(0);
+
+        void (async () => {
+          if (action === "recycle") {
+            await stopRecorderSafely(true);
+            if (!loopRunning || gen !== loopGenRef.current) return;
+            if (mode === "conversation") {
+              idleConvoWindowsRef.current += 1;
+              if (idleConvoWindowsRef.current >= 4) {
+                idleConvoWindowsRef.current = 0;
+                setVoiceMode("standby");
+                setOrbState(
+                  "calm",
+                  'I stepped back to standby — say "Hey Milo" anytime to keep talking!'
+                );
+                return;
+              }
+            }
+            setLoopTick((n) => n + 1);
+            return;
+          }
+
+          const uri = await stopRecorderSafely(false);
+          if (!uri || !loopRunning || gen !== loopGenRef.current) {
+            if (uri) void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            return;
+          }
+
+          let transcript = "";
+          try {
+            if (mode === "conversation") {
+              setConversationPhase("processing");
+            }
+            const stt = await miloApi.transcribeAudio(uri, languageRef.current);
+            transcript = (stt.text || "").trim();
+          } catch {
+            transcript = "";
+          } finally {
+            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          }
+
+          if (!loopRunning || gen !== loopGenRef.current) return;
+
+          if (isWhisperSilenceHallucination(transcript)) {
+            if (mode === "conversation") {
+              setConversationPhase("listening");
+            }
+            setLoopTick((n) => n + 1);
+            return;
+          }
+
+          if (mode === "standby") {
+            const wake = parseWakeWord(transcript);
+            if (!wake.matched) {
+              setLoopTick((n) => n + 1);
+              return;
+            }
+
+            // WAKE TRIGGERED! Jump Milo active & jump into Talk Studio
+            idleConvoWindowsRef.current = 0;
+            setVoiceMode("conversation");
+            if (currentScreenRef.current !== "chat") {
+              router.push("/(tabs)/chat");
+            }
+
+            if (wake.command.length >= 2 && !isWhisperSilenceHallucination(wake.command)) {
+              await sendChatTurn(wake.command, false);
+            } else {
+              const ack = wakeAckPhrase(
+                languageRef.current,
+                seniorRef.current?.preferred_name
+              );
+              setOrbState("hop", ack, true);
+              await speakCurrentSpeech(ack, true);
+            }
+            return;
+          }
+
+          // Active conversation turn
+          idleConvoWindowsRef.current = 0;
+          if (isSleepCommand(transcript)) {
+            const bye = sleepAckPhrase(languageRef.current, seniorRef.current?.preferred_name);
+            setVoiceMode(wakeEnabledRef.current ? "standby" : "off");
+            setOrbState("calm", bye, false);
+            await speakCurrentSpeech(bye, true);
+            return;
+          }
+
+          await sendChatTurn(transcript, false);
+        })();
+      }, 140);
+    };
+
+    void runCycle();
+
+    return () => {
+      loopRunning = false;
+      clearTimer();
+      setMicLevel(0);
+      void stopRecorderSafely(true);
+    };
+  }, [
+    voiceMode,
+    loopTick,
+    senior,
+    appActive,
+    micPermissionGranted,
+    recorder,
+    router,
+    sendChatTurn,
+    setOrbState,
+    setVoiceMode,
+    speakCurrentSpeech,
+    stopRecorderSafely,
+  ]);
 
   const triggerSOS = useCallback(async () => {
-    if (!senior) return;
+    const activeSenior = seniorRef.current;
+    if (!activeSenior) return;
     try {
-      const res = await miloApi.triggerSOS(senior.id);
+      const res = await miloApi.triggerSOS(activeSenior.id);
       setOrbState(
         "care",
         `SOS alert sent to your family! Support: ${res.support_resource}`,
@@ -207,7 +917,9 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         }).\n\nPlease call 112 (Emergency) or 14416 (Tele-MANAS India).`
       );
     }
-  }, [senior, setOrbState]);
+  }, [setOrbState]);
+
+  const clearStoryCandidate = useCallback(() => setStoryCandidate(null), []);
 
   return (
     <MiloContext.Provider
@@ -220,6 +932,15 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         currentScreen,
         hopTrigger,
         voiceSpeaking,
+        voiceMode,
+        conversationPhase,
+        micLevel,
+        wakeWordEnabled,
+        micPermissionGranted,
+        sendingChat,
+        conversationTurns,
+        storyCandidate,
+        safetyResource,
         refreshProfile,
         selectOrCreateSenior,
         toggleLanguage,
@@ -227,6 +948,15 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         walkToScreen,
         askMiloJoke,
         speakCurrentSpeech,
+        sendChatTurn,
+        loadChatHistory,
+        clearStoryCandidate,
+        toggleWakeWord,
+        startConversation,
+        stopActiveVoice,
+        submitOrInterruptVoice,
+        handleChatFocus,
+        handleChatBlur,
         triggerSOS,
       }}
     >

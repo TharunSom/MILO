@@ -14,9 +14,12 @@ import { Globe, KeyRound, Server, ShieldCheck } from "lucide-react-native";
 import { MiloOrb } from "../../src/components/MiloOrb";
 import { useMilo } from "../../src/context/MiloContext";
 import {
+  clearApiBaseUrl,
   getApiBaseUrl,
+  getRecommendedDefaultApiUrl,
   miloApi,
   setApiBaseUrl,
+  testServerHealth,
   type ConsentSettings,
 } from "../../src/lib/api";
 import { MILO_COLORS } from "../../src/theme/tokens";
@@ -75,9 +78,22 @@ export default function YouSettingsScreen() {
 
   const saveServer = async () => {
     if (!serverUrl.trim()) return;
-    await setApiBaseUrl(serverUrl);
+    try {
+      await testServerHealth(serverUrl);
+      await setApiBaseUrl(serverUrl);
+      await refreshProfile();
+      Alert.alert("Connected", "Backend connection verified and updated.");
+    } catch (err) {
+      Alert.alert("Connection Failed", err instanceof Error ? err.message : "Backend unreachable.");
+    }
+  };
+
+  const resetAutoServer = async () => {
+    await clearApiBaseUrl();
+    const detected = getRecommendedDefaultApiUrl();
+    setServerUrl(detected);
     await refreshProfile();
-    Alert.alert("Updated", "Backend connection refreshed.");
+    Alert.alert("Auto-Detect Active", `Using: ${detected}`);
   };
 
   const consent = senior?.consent;
@@ -219,13 +235,18 @@ export default function YouSettingsScreen() {
             value={serverUrl}
             onChangeText={setServerUrl}
             autoCapitalize="none"
-            placeholder="http://192.168.1.6:8000"
+            placeholder="Auto-detected or http://<laptop-ip>:8000"
             placeholderTextColor={MILO_COLORS.inkMuted}
             style={styles.input}
           />
-          <Pressable onPress={() => void saveServer()} style={styles.secondaryPill}>
-            <Text style={styles.secondaryText}>Save &amp; Reconnect</Text>
-          </Pressable>
+          <View style={{ flexDirection: "row", gap: 10 }}>
+            <Pressable onPress={() => void saveServer()} style={[styles.secondaryPill, { flex: 1 }]}>
+              <Text style={styles.secondaryText}>Test &amp; Save</Text>
+            </Pressable>
+            <Pressable onPress={() => void resetAutoServer()} style={[styles.secondaryPill, { flex: 1 }]}>
+              <Text style={styles.secondaryText}>Auto-Detect</Text>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
     </LinearGradient>

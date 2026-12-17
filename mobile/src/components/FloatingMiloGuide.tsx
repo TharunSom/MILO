@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { ChevronDown, ChevronUp, Smile, Volume2 } from "lucide-react-native";
+import { ChevronDown, ChevronUp, Mic, Smile, Volume2 } from "lucide-react-native";
 import { useMilo } from "../context/MiloContext";
 import { MILO_COLORS } from "../theme/tokens";
 
@@ -11,6 +11,10 @@ export function FloatingMiloGuide() {
     askMiloJoke,
     speakCurrentSpeech,
     voiceSpeaking,
+    voiceMode,
+    conversationPhase,
+    toggleWakeWord,
+    stopActiveVoice,
     currentScreen,
   } = useMilo();
   const [expanded, setExpanded] = useState(true);
@@ -19,17 +23,28 @@ export function FloatingMiloGuide() {
     return null;
   }
 
+  const wakeActive = voiceMode !== "off";
   const statusLabel = voiceSpeaking
     ? "Speaking"
-    : orbExpression === "laugh"
-      ? "Playful"
-      : orbExpression === "think"
+    : conversationPhase === "listening"
+      ? "Listening"
+      : conversationPhase === "processing"
         ? "Thinking"
-        : orbExpression === "listen"
-          ? "Listening"
-          : orbExpression === "care"
-            ? "Supportive"
-            : "Ready";
+        : voiceMode === "standby"
+          ? "Hey Milo"
+          : orbExpression === "laugh"
+            ? "Playful"
+            : orbExpression === "care"
+              ? "Supportive"
+              : "Ready";
+
+  const onToggleWake = () => {
+    if (voiceMode === "conversation") {
+      void stopActiveVoice();
+    } else {
+      void toggleWakeWord();
+    }
+  };
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -37,16 +52,28 @@ export function FloatingMiloGuide() {
         <View style={styles.bubble}>
           <View style={styles.header}>
             <View style={styles.statusRow}>
-              <View style={styles.liveDot} />
-              <Text style={styles.statusText}>MILO · {statusLabel}</Text>
+              <View style={[styles.liveDot, wakeActive && styles.liveDotBright]} />
+              <Text style={styles.statusText} numberOfLines={1}>
+                MILO · {statusLabel}
+              </Text>
             </View>
             <View style={styles.actions}>
+              <Pressable
+                onPress={onToggleWake}
+                style={[styles.actionPill, wakeActive && styles.actionPillActive]}
+                accessibilityLabel="Toggle Hey Milo hands-free wake word"
+              >
+                <Mic size={11} color={wakeActive ? "#070B0E" : MILO_COLORS.tealGlow} />
+                <Text style={[styles.actionText, wakeActive && { color: "#070B0E" }]}>
+                  Hey Milo
+                </Text>
+              </Pressable>
               <Pressable
                 onPress={() => void askMiloJoke()}
                 style={styles.actionPill}
                 accessibilityLabel="Ask Milo for a joke"
               >
-                <Smile size={12} color={MILO_COLORS.tealGlow} />
+                <Smile size={11} color={MILO_COLORS.tealGlow} />
                 <Text style={styles.actionText}>Joke</Text>
               </Pressable>
               <Pressable
@@ -54,7 +81,7 @@ export function FloatingMiloGuide() {
                 style={[styles.actionPill, voiceSpeaking && styles.actionPillActive]}
                 accessibilityLabel="Speak Milo message"
               >
-                <Volume2 size={12} color={voiceSpeaking ? "#070B0E" : MILO_COLORS.tealGlow} />
+                <Volume2 size={11} color={voiceSpeaking ? "#070B0E" : MILO_COLORS.tealGlow} />
                 <Text style={[styles.actionText, voiceSpeaking && { color: "#070B0E" }]}>
                   Voice
                 </Text>
@@ -75,7 +102,7 @@ export function FloatingMiloGuide() {
         </View>
       ) : (
         <Pressable onPress={() => setExpanded(true)} style={styles.miniPill}>
-          <View style={styles.liveDot} />
+          <View style={[styles.liveDot, wakeActive && styles.liveDotBright]} />
           <Text style={styles.miniText}>MILO · {statusLabel}</Text>
           <ChevronUp size={13} color={MILO_COLORS.tealGlow} />
         </Pressable>
@@ -88,7 +115,7 @@ const styles = StyleSheet.create({
   // Generous bottom margin clears the elevated central Talk orb cleanly
   container: {
     alignItems: "center",
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     marginBottom: 24,
   },
   bubble: {
@@ -97,7 +124,7 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: "rgba(46, 229, 181, 0.24)",
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     paddingVertical: 9,
     shadowColor: "#000000",
     shadowOpacity: 0.45,
@@ -109,34 +136,38 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginBottom: 3,
+    marginBottom: 4,
+    gap: 6,
   },
-  statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 5, flexShrink: 1 },
   liveDot: {
     width: 6.5,
     height: 6.5,
     borderRadius: 3.5,
+    backgroundColor: MILO_COLORS.inkMuted,
+  },
+  liveDotBright: {
     backgroundColor: MILO_COLORS.tealGlow,
   },
   statusText: {
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: "700",
     color: MILO_COLORS.tealGlow,
-    letterSpacing: 0.6,
+    letterSpacing: 0.5,
   },
-  actions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actions: { flexDirection: "row", alignItems: "center", gap: 5 },
   actionPill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
+    gap: 3.5,
     backgroundColor: "rgba(46, 229, 181, 0.14)",
-    paddingHorizontal: 8,
+    paddingHorizontal: 7.5,
     paddingVertical: 4,
     borderRadius: 999,
   },
   actionPillActive: { backgroundColor: MILO_COLORS.tealGlow },
-  actionText: { fontSize: 11, fontWeight: "700", color: MILO_COLORS.tealGlow },
-  collapseBtn: { paddingLeft: 2 },
+  actionText: { fontSize: 10.5, fontWeight: "700", color: MILO_COLORS.tealGlow },
+  collapseBtn: { paddingLeft: 1 },
   speech: {
     fontSize: 12.5,
     lineHeight: 17,

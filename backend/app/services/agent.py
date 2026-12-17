@@ -47,6 +47,7 @@ def run_milo_agent(
     language: str,
     screen_context: str,
     request_joke: bool = False,
+    defer_semantic_save: bool = False,
 ) -> dict[str, Any]:
     """Execute the LangGraph multi-node workflow for MILO."""
 
@@ -74,7 +75,7 @@ def run_milo_agent(
                 select(ConversationTurn)
                 .where(ConversationTurn.senior_id == state["senior_id"])
                 .order_by(ConversationTurn.created_at.desc())
-                .limit(8)
+                .limit(6)
             )
             .scalars()
             .all()
@@ -114,8 +115,9 @@ def run_milo_agent(
 
         system_prompt = (
             "You are MILO, a warm, witty, emotionally aware AI companion robot for senior citizens. "
-            "You speak in natural, friendly spoken sentences suitable for reading aloud (avoid markdown formatting, "
-            "asterisks, or bullet lists in your reply). Never sound like a generic customer-support chatbot.\n\n"
+            "Speak in natural, friendly spoken sentences suitable for reading aloud (no markdown formatting, "
+            "asterisks, or bullet lists). Keep conversation flowing naturally like talking to a close family friend, "
+            "and include a gentle follow-up question when natural. Never sound like a generic customer-support chatbot.\n\n"
             "PERSONALITY & SPECIAL BEHAVIORS:\n"
             "- If the user tells a joke, pun, or something playful, laugh warmly right away (e.g., 'Haha, I love that!'), "
             "react specifically to the punchline, and set orb_expression='laugh' and is_joke=true.\n"
@@ -151,7 +153,7 @@ def run_milo_agent(
 
         result = generate_structured_json(
             system_prompt=system_prompt,
-            user_prompt=f"Context JSON:\n{json.dumps(context_block, ensure_ascii=False, indent=2)}",
+            user_prompt=f"Context JSON:\n{json.dumps(context_block, ensure_ascii=False, separators=(',', ':'))}",
         )
 
         reply = str(result.get("reply") or "").strip()
@@ -214,7 +216,11 @@ def run_milo_agent(
         db.refresh(user_turn)
         db.refresh(assistant_turn)
 
-        if state.get("memory_fact_to_save") and not state.get("safety_triggered"):
+        if (
+            not defer_semantic_save
+            and state.get("memory_fact_to_save")
+            and not state.get("safety_triggered")
+        ):
             save_semantic_memory(
                 db=db,
                 senior_id=state["senior_id"],
@@ -262,6 +268,7 @@ def run_milo_agent(
         "safety_triggered": final_state.get("safety_triggered", False),
         "support_resource": final_state.get("support_resource"),
         "memory_saved": final_state.get("memory_fact_to_save"),
+        "memory_category": final_state.get("memory_category", "personal"),
         "story_candidate": final_state.get("story_candidate"),
         "used_memories": final_state.get("recalled_memories", []),
         "turn_id": final_state["assistant_turn_id"],

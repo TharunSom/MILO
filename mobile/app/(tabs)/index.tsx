@@ -115,7 +115,15 @@ function CrescentArtwork() {
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { senior, orbExpression, voiceSpeaking, walkToScreen, askMiloJoke } = useMilo();
+  const {
+    senior,
+    orbExpression,
+    voiceSpeaking,
+    voiceMode,
+    walkToScreen,
+    askMiloJoke,
+    startConversation,
+  } = useMilo();
   const [wellbeing, setWellbeing] = useState<WellbeingSnapshot | null>(null);
   const [latestCheckin, setLatestCheckin] = useState<CheckinRecord | null>(null);
   const [memoriesCount, setMemoriesCount] = useState(0);
@@ -220,11 +228,18 @@ export default function HomeScreen() {
           </View>
 
           <Pressable
-            onPress={() => navigateAndWalk("/(tabs)/chat", "chat")}
+            onPress={() => {
+              void startConversation({ greet: true, navigateToChat: true });
+              void walkToScreen("chat");
+            }}
             style={styles.speakPill}
           >
             <Mic size={16} color={MILO_COLORS.ink} />
-            <Text style={styles.speakPillText}>Tap to Speak with Milo</Text>
+            <Text style={styles.speakPillText}>
+              {voiceMode === "standby"
+                ? 'Say "Hey Milo" or Tap to Talk'
+                : "Tap to Speak with Milo"}
+            </Text>
             <MiniSoundBars />
           </Pressable>
         </LinearGradient>

@@ -35,15 +35,14 @@ npm install
 *(Optional: copy `web/.env.example` to `web/.env` if your backend runs on a non-default host/port.)*
 
 ### C. Senior Mobile App Setup (`mobile/`)
-1. Copy `mobile/.env.example` to `mobile/.env` and set `EXPO_PUBLIC_API_URL` to **your PC's local Wi-Fi IPv4 address** (find it with `ipconfig` on Windows):
-   ```env
-   EXPO_PUBLIC_API_URL=http://<YOUR_PC_LAN_IP>:8000
-   ```
-2. Install packages:
+1. Install packages:
    ```powershell
    cd mobile
    npm install
    ```
+2. **Backend Connection (Automatic — Even Across Different Networks / 5G!):**
+   - **Mobile on 5G / different network, Laptop on Wi-Fi/LAN:** Start Expo with `--tunnel ngrok`. Expo's Metro server automatically proxies `/milo-api/*` to `http://127.0.0.1:8000` on your laptop over Expo's HTTPS tunnel — no `.env` edits, no firewall changes, and no second tunnel needed!
+   - **Both on same Wi-Fi:** Leave `mobile/.env` unset and run `npx expo start --lan` — MILO auto-detects the laptop's IP cleanly.
 
 ---
 
@@ -62,14 +61,13 @@ npm run dev
 ```
 
 ### Terminal 3 — Senior Mobile App (Scan QR in Expo Go)
-If your phone and PC are on the **same Wi-Fi**:
-```powershell
-cd mobile
-$env:REACT_NATIVE_PACKAGER_HOSTNAME="<YOUR_PC_LAN_IP>"
-npx expo start
-```
-If you need a tunnel across networks (no Expo login required):
+If your **phone is on 5G / mobile data** and your **laptop is on Wi-Fi/LAN** (cross-network):
 ```powershell
 cd mobile
 npx expo start --tunnel ngrok
+```
+If your phone and laptop are on the **same Wi-Fi**:
+```powershell
+cd mobile
+npx expo start --lan
 ```

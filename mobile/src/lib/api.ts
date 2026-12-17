@@ -1,18 +1,107 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-
-const DEFAULT_API_URL =
-  process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, "") || "http://192.168.1.6:8000";
+import Constants from "expo-constants";
 
 const API_URL_STORAGE_KEY = "milo_api_url";
 const SENIOR_ID_STORAGE_KEY = "milo_senior_id";
 
+function extractHostFromUri(rawUri?: string | null): string | null {
+  if (!rawUri) return null;
+  const withoutScheme = rawUri.replace(/^[a-zA-Z+.-]+:\/\//, "");
+  const hostPort = withoutScheme.split("/")[0] || "";
+  const host = hostPort.split(":")[0]?.trim();
+  return host || null;
+}
+
+/**
+ * Automatically resolves the active backend URL from Expo Go's Metro hostUri:
+ * - In Expo Tunnel mode (`*.exp.direct` / `*.ngrok*`), routes API calls through Metro's
+ *   `/milo-api` proxy over HTTPS so 5G/cellular phones connect with a single tunnel.
+ * - In LAN mode, routes via Metro's `/milo-api` proxy on the same LAN host:port.
+ */
+export function getAutoDetectedApiUrl(): string | null {
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants.expoGoConfig as { debuggerHost?: string } | null)?.debuggerHost ||
+    Constants.linkingUri;
+  const host = extractHostFromUri(hostUri);
+  if (!host) return null;
+
+  if (/exp\.direct|ngrok/i.test(host)) {
+    return `https://${host}/milo-api`;
+  }
+
+  if (
+    /^(\d{1,3}\.){3}\d{1,3}$/.test(host) &&
+    host !== "127.0.0.1" &&
+    host !== "0.0.0.0"
+  ) {
+    const portMatch = hostUri?.match(/:(\d+)/);
+    const metroPort = portMatch ? portMatch[1] : "8081";
+    return `http://${host}:${metroPort}/milo-api`;
+  }
+  return null;
+}
+
+export function isExpoTunnelHost(): boolean {
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants.expoGoConfig as { debuggerHost?: string } | null)?.debuggerHost ||
+    "";
+  return /exp\.direct|ngrok/i.test(hostUri);
+}
+
+function isPrivateLanHttpUrl(url: string): boolean {
+  return /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|127\.0\.0\.1|localhost)/i.test(
+    url
+  );
+}
+
+export function getRecommendedDefaultApiUrl(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim().replace(/\/$/, "") || "";
+  if (envUrl.startsWith("https://")) {
+    return envUrl;
+  }
+  const autoUrl = getAutoDetectedApiUrl();
+  if (autoUrl) {
+    return autoUrl;
+  }
+  return envUrl || "http://localhost:8000";
+}
+
 export async function getApiBaseUrl(): Promise<string> {
-  const custom = await AsyncStorage.getItem(API_URL_STORAGE_KEY);
-  return (custom || DEFAULT_API_URL).replace(/\/$/, "");
+  const custom = (await AsyncStorage.getItem(API_URL_STORAGE_KEY))?.trim().replace(/\/$/, "");
+  const autoUrl = getAutoDetectedApiUrl();
+  if (custom) {
+    // If the phone switched to Expo Tunnel (e.g., 5G mobile data), ignore stale private LAN overrides
+    if (autoUrl?.startsWith("https://") && isPrivateLanHttpUrl(custom)) {
+      return autoUrl;
+    }
+    return custom;
+  }
+  return getRecommendedDefaultApiUrl();
 }
 
 export async function setApiBaseUrl(url: string): Promise<void> {
-  await AsyncStorage.setItem(API_URL_STORAGE_KEY, url.trim().replace(/\/$/, ""));
+  const normalized = url.trim().replace(/\/$/, "");
+  if (!normalized) {
+    await AsyncStorage.removeItem(API_URL_STORAGE_KEY);
+    return;
+  }
+  await AsyncStorage.setItem(API_URL_STORAGE_KEY, normalized);
+}
+
+export async function clearApiBaseUrl(): Promise<void> {
+  await AsyncStorage.removeItem(API_URL_STORAGE_KEY);
+}
+
+export async function testServerHealth(url: string): Promise<boolean> {
+  const cleaned = url.trim().replace(/\/$/, "");
+  if (!cleaned) return false;
+  const res = await fetchWithTimeout(`${cleaned}/health`, { method: "GET" }, cleaned, 6000);
+  if (!res.ok) {
+    throw new Error(`Health check returned status ${res.status}`);
+  }
+  return true;
 }
 
 export async function getSavedSeniorId(): Promise<string | null> {
@@ -121,12 +210,39 @@ export interface ReminderItem {
   last_completed_at: string | null;
 }
 
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit | undefined,
+  base: string,
+  timeoutMs = 18000
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(`Request timed out reaching ${base}. Check your backend connection.`);
+    }
+    throw new Error(
+      `Cannot reach MILO backend at ${base}. Ensure uvicorn runs with "--host 0.0.0.0 --port 8000" (allow Windows Firewall port 8000), put phone & laptop on the SAME Wi-Fi, or enter an https:// backend tunnel URL if using 5G.`
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 18000): Promise<T> {
   const base = await getApiBaseUrl();
-  const res = await fetch(`${base}${path}`, {
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
-    ...init,
-  });
+  const res = await fetchWithTimeout(
+    `${base}${path}`,
+    {
+      headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+      ...init,
+    },
+    base,
+    timeoutMs
+  );
   if (!res.ok) {
     let msg = `Server error (${res.status})`;
     try {
@@ -213,10 +329,14 @@ export const miloApi = {
     screen_context?: string;
     request_joke?: boolean;
   }) =>
-    apiFetch<ChatResponse>("/api/companion/chat", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    apiFetch<ChatResponse>(
+      "/api/companion/chat",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      35000
+    ),
 
   chatHistory: (seniorId: string) =>
     apiFetch<ConversationTurn[]>(`/api/companion/history/${seniorId}`),
@@ -232,10 +352,15 @@ export const miloApi = {
     if (language) {
       formData.append("language", language);
     }
-    const res = await fetch(`${base}/api/companion/voice/stt`, {
-      method: "POST",
-      body: formData,
-    });
+    const res = await fetchWithTimeout(
+      `${base}/api/companion/voice/stt`,
+      {
+        method: "POST",
+        body: formData,
+      },
+      base,
+      25000
+    );
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.detail || `Speech recognition failed (${res.status})`);

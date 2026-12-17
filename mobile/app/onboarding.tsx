@@ -18,7 +18,15 @@ import { HarmonicOrbStage } from "../src/components/HarmonicOrbStage";
 import { MiloBrandMark } from "../src/components/MiloBrandMark";
 import { MiloOrb } from "../src/components/MiloOrb";
 import { useMilo } from "../src/context/MiloContext";
-import { getApiBaseUrl, miloApi, setApiBaseUrl } from "../src/lib/api";
+import {
+  clearApiBaseUrl,
+  getApiBaseUrl,
+  getAutoDetectedApiUrl,
+  isExpoTunnelHost,
+  miloApi,
+  setApiBaseUrl,
+  testServerHealth,
+} from "../src/lib/api";
 import { MILO_COLORS, MILO_TYPE } from "../src/theme/tokens";
 
 export default function OnboardingScreen() {
@@ -34,12 +42,39 @@ export default function OnboardingScreen() {
   const [emergencyName, setEmergencyName] = useState("");
   const [emergencyPhone, setEmergencyPhone] = useState("");
   const [serverUrl, setServerUrl] = useState("");
+  const [testingConn, setTestingConn] = useState(false);
+  const [connStatus, setConnStatus] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const openSetup = async () => {
-    const current = await getApiBaseUrl();
+    const autoUrl = getAutoDetectedApiUrl();
+    const current = autoUrl || (await getApiBaseUrl());
     setServerUrl(current);
+    setConnStatus(
+      autoUrl
+        ? autoUrl.startsWith("https://")
+          ? `Auto-detected cross-network Expo Tunnel: ${autoUrl}`
+          : `Auto-detected laptop URL: ${autoUrl}`
+        : isExpoTunnelHost()
+          ? "Expo Tunnel detected — check backend port 8000 is running on the laptop."
+          : null
+    );
     setStep(2);
+  };
+
+  const handleTestServer = async () => {
+    const target = serverUrl.trim() || getAutoDetectedApiUrl() || (await getApiBaseUrl());
+    setTestingConn(true);
+    setConnStatus("Checking connection...");
+    try {
+      await testServerHealth(target);
+      setServerUrl(target);
+      setConnStatus(`Connected cleanly to ${target}`);
+    } catch (err) {
+      setConnStatus(err instanceof Error ? err.message : "Could not reach backend server.");
+    } finally {
+      setTestingConn(false);
+    }
   };
 
   const handleCreate = async () => {
@@ -48,9 +83,14 @@ export default function OnboardingScreen() {
       return;
     }
     setSubmitting(true);
+    const trimmedUrl = serverUrl.trim().replace(/\/$/, "");
+    const previousUrl = await getApiBaseUrl();
+    const autoUrl = getAutoDetectedApiUrl();
     try {
-      if (serverUrl.trim()) {
-        await setApiBaseUrl(serverUrl);
+      if (trimmedUrl && trimmedUrl !== autoUrl) {
+        await setApiBaseUrl(trimmedUrl);
+      } else {
+        await clearApiBaseUrl();
       }
       const created = await miloApi.createSenior({
         full_name: fullName.trim(),
@@ -65,9 +105,14 @@ export default function OnboardingScreen() {
       await selectOrCreateSenior(created);
       router.replace("/(tabs)");
     } catch (err) {
+      if (previousUrl && previousUrl !== trimmedUrl) {
+        await setApiBaseUrl(previousUrl);
+      } else if (!autoUrl) {
+        await clearApiBaseUrl();
+      }
       Alert.alert(
         "Connection Needed",
-        `${err instanceof Error ? err.message : "Backend unreachable."}\n\nVerify FastAPI is running and your phone shares the same Wi-Fi.`
+        `${err instanceof Error ? err.message : "Backend unreachable."}`
       );
     } finally {
       setSubmitting(false);
@@ -231,14 +276,28 @@ export default function OnboardingScreen() {
 
                 <View style={styles.fieldGroup}>
                   <Text style={styles.label}>Backend Server URL</Text>
-                  <TextInput
-                    value={serverUrl}
-                    onChangeText={setServerUrl}
-                    autoCapitalize="none"
-                    placeholder="http://192.168.1.6:8000"
-                    placeholderTextColor={MILO_COLORS.inkMuted}
-                    style={styles.input}
-                  />
+                  <View style={styles.serverRow}>
+                    <TextInput
+                      value={serverUrl}
+                      onChangeText={setServerUrl}
+                      autoCapitalize="none"
+                      placeholder="Auto-detected or http://<laptop-ip>:8000"
+                      placeholderTextColor={MILO_COLORS.inkMuted}
+                      style={[styles.input, { flex: 1 }]}
+                    />
+                    <Pressable
+                      onPress={() => void handleTestServer()}
+                      disabled={testingConn}
+                      style={styles.testBtn}
+                    >
+                      <Text style={styles.testBtnText}>
+                        {testingConn ? "..." : "Test"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  {connStatus && (
+                    <Text style={styles.connHint}>{connStatus}</Text>
+                  )}
                 </View>
 
                 <Pressable
@@ -356,4 +415,17 @@ const styles = StyleSheet.create({
   },
   langText: { fontSize: 14, fontWeight: "700", color: MILO_COLORS.inkSecondary },
   langTextActive: { color: MILO_COLORS.tealGlow },
+  serverRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  testBtn: {
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderRadius: 14,
+    backgroundColor: "rgba(46, 229, 181, 0.14)",
+    borderWidth: 1,
+    borderColor: MILO_COLORS.glassBorderBright,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  testBtnText: { fontSize: 13, fontWeight: "800", color: MILO_COLORS.tealGlow },
+  connHint: { fontSize: 11.5, lineHeight: 16, color: MILO_COLORS.inkSecondary, marginTop: 2 },
 });

@@ -53,14 +53,29 @@ export async function speakWithElevenLabs(
   await setAudioModeAsync({
     allowsRecording: false,
     playsInSilentMode: true,
+    shouldRouteThroughEarpiece: false,
+    interruptionMode: "doNotMix",
   });
 
   const base = await getApiBaseUrl();
-  const res = await fetch(`${base}/api/companion/voice/tts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text: cleaned, language }),
-  });
+  const controller = new AbortController();
+  const fetchTimer = setTimeout(() => controller.abort(), 28000);
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api/companion/voice/tts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: cleaned, language }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error("Voice synthesis timed out. Check your backend connection.");
+    }
+    throw new Error(`Cannot reach voice server at ${base}.`);
+  } finally {
+    clearTimeout(fetchTimer);
+  }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -80,6 +95,8 @@ export async function speakWithElevenLabs(
 
   await new Promise<void>((resolve, reject) => {
     let settled = false;
+    let hasStartedPlaying = false;
+    let adjustedTimeoutForDuration = false;
     let subscription: { remove: () => void } | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -119,7 +136,7 @@ export async function speakWithElevenLabs(
     timer = setTimeout(() => {
       cleanup();
       resolve();
-    }, 60000);
+    }, 22000);
 
     subscription = player.addListener("playbackStatusUpdate", (status) => {
       if (status.error) {
@@ -127,7 +144,26 @@ export async function speakWithElevenLabs(
         reject(new Error(status.error));
         return;
       }
-      if (status.didJustFinish) {
+      if (status.playing) {
+        hasStartedPlaying = true;
+      }
+      if (!adjustedTimeoutForDuration && status.isLoaded && status.duration > 0) {
+        adjustedTimeoutForDuration = true;
+        if (timer) clearTimeout(timer);
+        const safeMs = Math.min(45000, Math.max(4000, Math.ceil((status.duration + 3) * 1000)));
+        timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, safeMs);
+      }
+      if (
+        status.didJustFinish ||
+        (hasStartedPlaying &&
+          status.isLoaded &&
+          !status.playing &&
+          status.duration > 0 &&
+          status.currentTime >= Math.max(0, status.duration - 0.25))
+      ) {
         cleanup();
         resolve();
       }

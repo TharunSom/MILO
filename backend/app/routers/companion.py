@@ -1,13 +1,14 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, get_session_factory
 from app.models import ConversationTurn, Reminder, SemanticMemory, SeniorProfile
 from app.schemas import ChatRequest, ChatResponse, ConversationTurnOut, WalkthroughResponse
 from app.services.agent import run_milo_agent
 from app.services.llm import ServiceNotConfiguredError
+from app.services.memory import save_semantic_memory
 from app.services.voice import synthesize_speech_bytes, transcribe_audio_bytes
 
 router = APIRouter(prefix="/api/companion", tags=["companion"])
@@ -18,8 +19,31 @@ class TTSRequest(BaseModel):
     language: str = "en"
 
 
+def _persist_semantic_memory_bg(senior_id: str, summary: str, category: str) -> None:
+    factory = get_session_factory()
+    if factory is None:
+        return
+    bg_db = factory()
+    try:
+        save_semantic_memory(
+            db=bg_db,
+            senior_id=senior_id,
+            summary=summary,
+            category=category,
+            importance=4,
+        )
+    except Exception:
+        bg_db.rollback()
+    finally:
+        bg_db.close()
+
+
 @router.post("/chat", response_model=ChatResponse)
-def chat_with_milo(payload: ChatRequest, db: Session = Depends(get_db)):
+def chat_with_milo(
+    payload: ChatRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     senior = db.get(SeniorProfile, payload.senior_id)
     if senior is None:
         raise HTTPException(status_code=404, detail="Senior profile not found")
@@ -33,9 +57,19 @@ def chat_with_milo(payload: ChatRequest, db: Session = Depends(get_db)):
             language=lang,
             screen_context=payload.screen_context,
             request_joke=payload.request_joke,
+            defer_semantic_save=True,
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    saved_category = str(result.pop("memory_category", "personal") or "personal")
+    if result.get("memory_saved") and not result.get("safety_triggered"):
+        background_tasks.add_task(
+            _persist_semantic_memory_bg,
+            senior.id,
+            result["memory_saved"],
+            saved_category,
+        )
 
     return ChatResponse(**result)
 
