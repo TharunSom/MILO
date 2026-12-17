@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Environment secrets
+.env
+backend/.env
+mobile/.env
+web/.env
+
+# Node / Expo / Vite
+node_modules/
+.expo/
+dist/
+build/
+*.tsbuildinfo
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

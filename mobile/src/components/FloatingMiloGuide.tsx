@@ -1,0 +1,158 @@
+import React, { useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ChevronDown, ChevronUp, Smile, Volume2 } from "lucide-react-native";
+import { useMilo } from "../context/MiloContext";
+import { MILO_COLORS } from "../theme/tokens";
+
+export function FloatingMiloGuide() {
+  const {
+    orbExpression,
+    orbSpeech,
+    askMiloJoke,
+    speakCurrentSpeech,
+    voiceSpeaking,
+    currentScreen,
+  } = useMilo();
+  const [expanded, setExpanded] = useState(true);
+
+  if (currentScreen === "chat") {
+    return null;
+  }
+
+  const statusLabel = voiceSpeaking
+    ? "Speaking"
+    : orbExpression === "laugh"
+      ? "Playful"
+      : orbExpression === "think"
+        ? "Thinking"
+        : orbExpression === "listen"
+          ? "Listening"
+          : orbExpression === "care"
+            ? "Supportive"
+            : "Ready";
+
+  return (
+    <View style={styles.container} pointerEvents="box-none">
+      {expanded ? (
+        <View style={styles.bubble}>
+          <View style={styles.header}>
+            <View style={styles.statusRow}>
+              <View style={styles.liveDot} />
+              <Text style={styles.statusText}>MILO · {statusLabel}</Text>
+            </View>
+            <View style={styles.actions}>
+              <Pressable
+                onPress={() => void askMiloJoke()}
+                style={styles.actionPill}
+                accessibilityLabel="Ask Milo for a joke"
+              >
+                <Smile size={12} color={MILO_COLORS.tealGlow} />
+                <Text style={styles.actionText}>Joke</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => void speakCurrentSpeech()}
+                style={[styles.actionPill, voiceSpeaking && styles.actionPillActive]}
+                accessibilityLabel="Speak Milo message"
+              >
+                <Volume2 size={12} color={voiceSpeaking ? "#070B0E" : MILO_COLORS.tealGlow} />
+                <Text style={[styles.actionText, voiceSpeaking && { color: "#070B0E" }]}>
+                  Voice
+                </Text>
+              </Pressable>
+              <Pressable
+                onPress={() => setExpanded(false)}
+                hitSlop={8}
+                style={styles.collapseBtn}
+                accessibilityLabel="Minimize Milo guide"
+              >
+                <ChevronDown size={15} color={MILO_COLORS.inkMuted} />
+              </Pressable>
+            </View>
+          </View>
+          <Text style={styles.speech} numberOfLines={2}>
+            {orbSpeech}
+          </Text>
+        </View>
+      ) : (
+        <Pressable onPress={() => setExpanded(true)} style={styles.miniPill}>
+          <View style={styles.liveDot} />
+          <Text style={styles.miniText}>MILO · {statusLabel}</Text>
+          <ChevronUp size={13} color={MILO_COLORS.tealGlow} />
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  // Generous bottom margin clears the elevated central Talk orb cleanly
+  container: {
+    alignItems: "center",
+    paddingHorizontal: 16,
+    marginBottom: 24,
+  },
+  bubble: {
+    width: "100%",
+    backgroundColor: "rgba(11, 20, 24, 0.96)",
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: "rgba(46, 229, 181, 0.24)",
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+    shadowColor: "#000000",
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: 3,
+  },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  liveDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.5,
+    backgroundColor: MILO_COLORS.tealGlow,
+  },
+  statusText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    color: MILO_COLORS.tealGlow,
+    letterSpacing: 0.6,
+  },
+  actions: { flexDirection: "row", alignItems: "center", gap: 6 },
+  actionPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    backgroundColor: "rgba(46, 229, 181, 0.14)",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  actionPillActive: { backgroundColor: MILO_COLORS.tealGlow },
+  actionText: { fontSize: 11, fontWeight: "700", color: MILO_COLORS.tealGlow },
+  collapseBtn: { paddingLeft: 2 },
+  speech: {
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: MILO_COLORS.ink,
+    fontWeight: "500",
+  },
+  miniPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    backgroundColor: "rgba(11, 20, 24, 0.94)",
+    borderWidth: 1,
+    borderColor: "rgba(46, 229, 181, 0.28)",
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  miniText: { fontSize: 11, fontWeight: "700", color: MILO_COLORS.ink },
+});

@@ -1,0 +1,211 @@
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.database import configure_engine, get_session_factory, init_db
+from app.main import app
+from app.models import SeniorProfile
+from app.services import agent as agent_module
+from app.services.safety import evaluate_safety_signals
+
+
+def setup_test_db(tmp_path: Path):
+    get_settings.cache_clear()
+    db_file = tmp_path / "test_milo.db"
+    configure_engine(f"sqlite:///{db_file}")
+    init_db()
+
+
+def test_health_and_end_to_end_flows(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_milo.db'}")
+    setup_test_db(tmp_path)
+    with TestClient(app) as client:
+        # 1. Health check
+        r = client.get("/health")
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+        # 2. Create real senior profile (zero mock data)
+        r = client.post(
+            "/api/profiles/seniors",
+            json={
+                "full_name": "Lakshmi Devi",
+                "preferred_name": "Lakshmi",
+                "age": 72,
+                "preferred_language": "en",
+                "response_length": "balanced",
+                "city": "Mysuru",
+                "interests": ["gardening", "classical music"],
+                "emergency_contact_name": "Ananya",
+                "emergency_contact_phone": "+919800000000",
+            },
+        )
+        assert r.status_code == 201
+        senior = r.json()
+        senior_id = senior["id"]
+        assert senior["consent"]["share_wellbeing_trends"] is True
+        assert senior["consent"]["share_private_chats"] is False
+
+        # 3. Screen walkthrough
+        r = client.get(f"/api/companion/walkthrough/{senior_id}?screen=puzzles")
+        assert r.status_code == 200
+        assert "Lakshmi" in r.json()["guidance"]
+
+        # 4. Daily Check-in + Explainable Wellbeing Engine
+        r = client.post(
+            "/api/wellbeing/checkin",
+            json={
+                "senior_id": senior_id,
+                "mood": "Good",
+                "sleep_hours": 7.5,
+                "sleep_quality": "Restful",
+                "notes": "Morning walk in the garden",
+            },
+        )
+        assert r.status_code == 201
+        checkin_data = r.json()
+        assert checkin_data["wellbeing"]["level"] == "High"
+        assert "not a medical diagnosis" in checkin_data["wellbeing"]["disclaimer"].lower()
+
+        # 5. Puzzle session tracking
+        r = client.post(
+            "/api/puzzles/sessions",
+            json={
+                "senior_id": senior_id,
+                "game_type": "memory_match",
+                "difficulty": "gentle",
+                "moves_count": 10,
+                "score": 120,
+                "completed": True,
+                "duration_seconds": 45,
+            },
+        )
+        assert r.status_code == 201
+        r_stats = client.get(f"/api/puzzles/stats/{senior_id}")
+        assert r_stats.status_code == 200
+        assert r_stats.json()["completed_count"] == 1
+
+        # 6. Memory Lane + Family consent gating
+        r_priv = client.post(
+            "/api/memories",
+            json={
+                "senior_id": senior_id,
+                "title": "Private Journal",
+                "story_text": "Quiet evening reflections.",
+                "shared_with_family": False,
+            },
+        )
+        assert r_priv.status_code == 201
+
+        r_pub = client.post(
+            "/api/memories",
+            json={
+                "senior_id": senior_id,
+                "title": "Mysuru Childhood Garden",
+                "story_text": "Planting jasmine with grandmother.",
+                "shared_with_family": True,
+            },
+        )
+        assert r_pub.status_code == 201
+
+        # 7. Reminder creation & completion
+        r_rem = client.post(
+            "/api/reminders",
+            json={
+                "senior_id": senior_id,
+                "category": "medicine",
+                "title": "Evening Vitamin D",
+                "scheduled_time": "18:00",
+            },
+        )
+        assert r_rem.status_code == 201
+        rem_id = r_rem.json()["id"]
+        assert client.patch(f"/api/reminders/{rem_id}/complete").status_code == 200
+
+        # 8. SOS & Tele-MANAS alert
+        r_sos = client.post(
+            "/api/wellbeing/sos",
+            json={"senior_id": senior_id, "note": "Need help urgently"},
+        )
+        assert r_sos.status_code == 201
+        assert "14416" in r_sos.json()["support_resource"]
+
+        # 9. Caregiver Dashboard reflects real records and respects consent
+        r_dash = client.get(f"/api/caregiver/dashboard/{senior_id}")
+        assert r_dash.status_code == 200
+        dash = r_dash.json()
+        assert len(dash["shared_memories"]) == 1
+        assert dash["shared_memories"][0]["title"] == "Mysuru Childhood Garden"
+        assert dash["puzzle_stats"]["completed_count"] == 1
+        assert len(dash["alerts"]) == 1
+
+        # Revoke wellbeing trend consent -> caregiver dashboard hides trends
+        client.put(
+            f"/api/profiles/seniors/{senior_id}/consent",
+            json={"share_wellbeing_trends": False},
+        )
+        r_dash2 = client.get(f"/api/caregiver/dashboard/{senior_id}")
+        assert r_dash2.status_code == 200
+        assert r_dash2.json()["latest_wellbeing"] is None
+        assert r_dash2.json()["wellbeing_history"] == []
+
+
+def test_safety_and_langgraph_workflow(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_langgraph.db'}")
+    setup_test_db(tmp_path)
+
+    # Safety evaluator detects distress and includes Tele-MANAS 14416
+    safe = evaluate_safety_signals("I had a nice morning walk")
+    assert safe.triggered is False
+
+    distress = evaluate_safety_signals("I feel hopeless and very lonely today")
+    assert distress.triggered is True
+    assert "14416" in distress.support_resource
+
+    # Verify LangGraph pipeline end-to-end with stubbed LLM structured JSON call
+    monkeypatch.setattr(
+        agent_module,
+        "generate_structured_json",
+        lambda system_prompt, user_prompt: {
+            "reply": "Haha, that made my circuits smile! Also let's save your Mysuru garden memory.",
+            "orb_expression": "laugh",
+            "is_joke": True,
+            "memory_fact_to_save": "Loves gardening jasmine in Mysuru",
+            "memory_category": "hobby",
+            "story_candidate": {
+                "title": "Jasmine in the Morning",
+                "story_text": "Picking fresh jasmine in the Mysuru courtyard.",
+                "era_or_tag": "Daily Joy",
+            },
+        },
+    )
+
+    factory = get_session_factory()
+    assert factory is not None
+    db = factory()
+    try:
+        senior = SeniorProfile(
+            full_name="Raghavendra Rao",
+            preferred_name="Raghav",
+            preferred_language="en",
+            response_length="balanced",
+            interests=["gardening"],
+        )
+        db.add(senior)
+        db.commit()
+        db.refresh(senior)
+
+        result = agent_module.run_milo_agent(
+            db=db,
+            senior=senior,
+            user_message="Why did the robot smile? Because it saw jasmine!",
+            language="en",
+            screen_context="chat",
+            request_joke=False,
+        )
+        assert result["orb_expression"] == "laugh"
+        assert result["is_joke"] is True
+        assert result["memory_saved"] == "Loves gardening jasmine in Mysuru"
+        assert result["story_candidate"]["title"] == "Jasmine in the Morning"
+    finally:
+        db.close()
