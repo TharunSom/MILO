@@ -36,7 +36,7 @@ function TopLuxuryHeader() {
             accessibilityLabel="Switch language"
           >
             <Text style={styles.langPillText} numberOfLines={1}>
-              {language === "kn" ? "KN · ಕನ್ನ" : "EN · English"}
+              {language === "kn" ? "KN · ಕನ್ನಡ" : "EN · English"}
             </Text>
             <ChevronDown size={12} color={MILO_COLORS.inkSecondary} />
           </Pressable>
@@ -69,7 +69,8 @@ type TabBarProps = Parameters<
 >[0];
 
 function FloatingMiloTabBar({ state, emitter, navigateToTab }: TabBarProps) {
-  const { orbExpression, voiceSpeaking, hopTrigger, walkToScreen } = useMilo();
+  const { language, orbExpression, voiceSpeaking, hopTrigger, walkToScreen } = useMilo();
+  const isKn = language === "kn";
   const visibleRoutes = state.routes.filter((r) => r.name !== "puzzles");
 
   const screenKeyForRoute = (name: string) => {
@@ -130,7 +131,7 @@ function FloatingMiloTabBar({ state, emitter, navigateToTab }: TabBarProps) {
                     isFocused && styles.tabLabelActive,
                   ]}
                 >
-                  Talk
+                  {isKn ? "ಮಾತು" : "Talk"}
                 </Text>
               </Pressable>
             );
@@ -139,12 +140,20 @@ function FloatingMiloTabBar({ state, emitter, navigateToTab }: TabBarProps) {
           const color = isFocused ? MILO_COLORS.tealGlow : MILO_COLORS.inkMuted;
           const label =
             route.name === "index"
-              ? "Home"
+              ? isKn
+                ? "ಮನೆ"
+                : "Home"
               : route.name === "checkin"
-                ? "Check-in"
+                ? isKn
+                  ? "ಚೆಕ್-ಇನ್"
+                  : "Check-in"
                 : route.name === "memories"
-                  ? "Memories"
-                  : "You";
+                  ? isKn
+                    ? "ನೆನಪು"
+                    : "Memories"
+                  : isKn
+                    ? "ನೀವು"
+                    : "You";
 
           return (
             <Pressable

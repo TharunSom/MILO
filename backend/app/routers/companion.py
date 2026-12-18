@@ -1,17 +1,46 @@
+import base64
+import logging
+import re
+
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db, get_session_factory
 from app.models import ConversationTurn, Reminder, SemanticMemory, SeniorProfile
-from app.schemas import ChatRequest, ChatResponse, ConversationTurnOut, WalkthroughResponse
+from app.schemas import (
+    ChatRequest,
+    ChatResponse,
+    ConversationTurnOut,
+    VoiceConverseResponse,
+    WalkthroughResponse,
+)
 from app.services.agent import run_milo_agent
 from app.services.llm import ServiceNotConfiguredError
 from app.services.memory import save_semantic_memory
 from app.services.voice import synthesize_speech_bytes, transcribe_audio_bytes
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/companion", tags=["companion"])
+
+_WAKE_PREFIX_RE = re.compile(
+    r"^(?:(?:hey|hi|hello|ok|okay)\s+(?:milo|mylo|mailo|mila)|(?:ಹೇ|ಹಾಯ್|ನಮಸ್ಕಾರ|ಓಕೆ)\s*(?:ಮೈಲೋ|ಮಿಲೋ|ಮೈಲೊ))[\s,!?.:-]*",
+    re.IGNORECASE,
+)
+_SLEEP_PHRASES = (
+    "stop listening",
+    "go to sleep",
+    "bye milo",
+    "goodbye milo",
+    "good night milo",
+    "ಮೈಲೋ ಸಾಕು",
+    "ಸಾಕು ಮೈಲೋ",
+    "ನಿಲ್ಲಿಸು ಮೈಲೋ",
+    "ಬೈ ಮೈಲೋ",
+)
+_JOKE_KEYWORDS = ("joke", "funny", "make me laugh", "ತಮಾಷೆ", "ಹಾಸ್ಯ", "ನಗು")
 
 
 class TTSRequest(BaseModel):
@@ -191,7 +220,12 @@ async def speech_to_text(
     if not raw:
         raise HTTPException(status_code=400, detail="Empty audio upload")
     try:
-        return transcribe_audio_bytes(raw, filename=audio.filename or "voice.m4a", language=language)
+        return await run_in_threadpool(
+            transcribe_audio_bytes,
+            raw,
+            filename=audio.filename or "voice.m4a",
+            language=language,
+        )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
@@ -209,3 +243,102 @@ async def text_to_speech(payload: TTSRequest):
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"TTS failed: {exc}") from exc
+
+
+@router.post("/voice/converse", response_model=VoiceConverseResponse)
+async def voice_converse_turn(
+    background_tasks: BackgroundTasks,
+    audio: UploadFile = File(...),
+    senior_id: str = Form(...),
+    language: str | None = Form(default=None),
+    screen_context: str = Form(default="chat"),
+    db: Session = Depends(get_db),
+):
+    """Single-trip voice turn: Whisper STT -> Milo LLM -> ElevenLabs/Edge MP3 base64."""
+    senior = db.get(SeniorProfile, senior_id)
+    if senior is None:
+        raise HTTPException(status_code=404, detail="Senior profile not found")
+
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+
+    lang = language or senior.preferred_language or "en"
+    try:
+        stt = await run_in_threadpool(
+            transcribe_audio_bytes,
+            raw,
+            filename=audio.filename or "voice.m4a",
+            language=lang,
+        )
+    except ServiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"STT failed: {exc}") from exc
+
+    transcript = str(stt.get("text") or "").strip()
+    if not transcript or re.fullmatch(r"[\s\W_]+", transcript):
+        return VoiceConverseResponse(transcript="", reply="", orb_expression="listen")
+
+    lowered = transcript.lower()
+    if any(phrase in lowered for phrase in _SLEEP_PHRASES):
+        ack = (
+            f"ಸರಿ {senior.preferred_name}, ನಾನು ಇಲ್ಲೇ ವಿಶ್ರಾಂತಿ ಪಡೆಯುತ್ತಿದ್ದೇನೆ. ಬೇಕಾದಾಗ ಹೇ ಮಿಲೋ ಎಂದು ಕರೆಯಿರಿ."
+            if lang == "kn"
+            else f"Okay {senior.preferred_name}, I'm resting here quietly—just say Hey Milo anytime you need me."
+        )
+        audio_b64: str | None = None
+        try:
+            mp3_bytes = await synthesize_speech_bytes(ack, lang)
+            if mp3_bytes:
+                audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
+        except Exception as exc:
+            logger.warning("Sleep ack TTS skipped: %s", exc)
+        return VoiceConverseResponse(
+            transcript=transcript,
+            reply=ack,
+            orb_expression="calm",
+            is_sleep=True,
+            audio_base64=audio_b64,
+        )
+
+    cleaned = _WAKE_PREFIX_RE.sub("", transcript).strip() or transcript
+    is_joke_req = any(k in cleaned.lower() for k in _JOKE_KEYWORDS)
+
+    try:
+        result = await run_in_threadpool(
+            run_milo_agent,
+            db=db,
+            senior=senior,
+            user_message=cleaned,
+            language=lang,
+            screen_context=screen_context,
+            request_joke=is_joke_req,
+            defer_semantic_save=True,
+        )
+    except ServiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    saved_category = str(result.pop("memory_category", "personal") or "personal")
+    if result.get("memory_saved") and not result.get("safety_triggered"):
+        background_tasks.add_task(
+            _persist_semantic_memory_bg,
+            senior.id,
+            result["memory_saved"],
+            saved_category,
+        )
+
+    audio_b64 = None
+    try:
+        mp3_bytes = await synthesize_speech_bytes(result["reply"], lang)
+        if mp3_bytes:
+            audio_b64 = base64.b64encode(mp3_bytes).decode("ascii")
+    except Exception as exc:
+        logger.warning("Voice converse TTS fallback skipped: %s", exc)
+
+    return VoiceConverseResponse(
+        transcript=transcript,
+        is_sleep=False,
+        audio_base64=audio_b64,
+        **result,
+    )

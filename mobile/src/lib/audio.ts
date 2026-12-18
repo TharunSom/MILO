@@ -42,21 +42,7 @@ export async function stopMiloSpeech(): Promise<void> {
   }
 }
 
-export async function speakWithElevenLabs(
-  text: string,
-  language: "en" | "kn" = "en"
-): Promise<void> {
-  const cleaned = text.trim();
-  if (!cleaned) return;
-
-  await stopMiloSpeech();
-  await setAudioModeAsync({
-    allowsRecording: false,
-    playsInSilentMode: true,
-    shouldRouteThroughEarpiece: false,
-    interruptionMode: "doNotMix",
-  });
-
+async function fetchTtsBase64(text: string, language: "en" | "kn"): Promise<string> {
   const base = await getApiBaseUrl();
   const controller = new AbortController();
   const fetchTimer = setTimeout(() => controller.abort(), 28000);
@@ -65,7 +51,7 @@ export async function speakWithElevenLabs(
     res = await fetch(`${base}/api/companion/voice/tts`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: cleaned, language }),
+      body: JSON.stringify({ text, language }),
       signal: controller.signal,
     });
   } catch (err) {
@@ -83,11 +69,54 @@ export async function speakWithElevenLabs(
   }
 
   const buffer = await res.arrayBuffer();
-  const base64Audio = uint8ToBase64(new Uint8Array(buffer));
-  const outUri = `${FileSystem.cacheDirectory || ""}milo_tts_${Date.now()}.mp3`;
+  return uint8ToBase64(new Uint8Array(buffer));
+}
 
-  await FileSystem.writeAsStringAsync(outUri, base64Audio, {
-    encoding: FileSystem.EncodingType.Base64,
+function hashTextKey(input: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function cachedSpeechUri(cacheKey: string, text: string, language: "en" | "kn"): string {
+  const safeKey = cacheKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
+  const sig = hashTextKey(`${language}:${text.trim()}`);
+  return `${FileSystem.cacheDirectory || ""}milo_cached_${safeKey}_${sig}.mp3`;
+}
+
+export async function preCacheSpeech(
+  cacheKey: string,
+  text: string,
+  language: "en" | "kn" = "en"
+): Promise<string | null> {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+  const targetUri = cachedSpeechUri(cacheKey, cleaned, language);
+  try {
+    const info = await FileSystem.getInfoAsync(targetUri);
+    if (info.exists && (info.size ?? 1) > 400) {
+      return targetUri;
+    }
+    const base64Audio = await fetchTtsBase64(cleaned, language);
+    await FileSystem.writeAsStringAsync(targetUri, base64Audio, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return targetUri;
+  } catch {
+    return null;
+  }
+}
+
+export async function playAudioUri(outUri: string, deleteAfter = true): Promise<void> {
+  await stopMiloSpeech();
+  await setAudioModeAsync({
+    allowsRecording: false,
+    playsInSilentMode: true,
+    shouldRouteThroughEarpiece: false,
+    interruptionMode: "doNotMix",
   });
 
   const player = createAudioPlayer({ uri: outUri });
@@ -123,9 +152,11 @@ export async function speakWithElevenLabs(
         activePlayer = null;
       }
       activePlaybackCleanup = null;
-      void FileSystem.deleteAsync(outUri, { idempotent: true }).catch(() => {
-        // Ignore cache cleanup errors
-      });
+      if (deleteAfter) {
+        void FileSystem.deleteAsync(outUri, { idempotent: true }).catch(() => {
+          // Ignore cache cleanup errors
+        });
+      }
     };
 
     activePlaybackCleanup = () => {
@@ -176,4 +207,52 @@ export async function speakWithElevenLabs(
       reject(err instanceof Error ? err : new Error("Audio playback failed."));
     }
   });
+}
+
+export async function playBase64Audio(base64Audio: string): Promise<void> {
+  const cleaned = base64Audio.trim();
+  if (!cleaned) return;
+  const outUri = `${FileSystem.cacheDirectory || ""}milo_turn_${Date.now()}.mp3`;
+  await FileSystem.writeAsStringAsync(outUri, cleaned, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  await playAudioUri(outUri, true);
+}
+
+export async function speakWithElevenLabs(
+  text: string,
+  language: "en" | "kn" = "en"
+): Promise<void> {
+  const cleaned = text.trim();
+  if (!cleaned) return;
+  const base64Audio = await fetchTtsBase64(cleaned, language);
+  const outUri = `${FileSystem.cacheDirectory || ""}milo_tts_${Date.now()}.mp3`;
+  await FileSystem.writeAsStringAsync(outUri, base64Audio, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  await playAudioUri(outUri, true);
+}
+
+export async function playOrFetchCachedSpeech(
+  cacheKey: string,
+  text: string,
+  language: "en" | "kn" = "en"
+): Promise<void> {
+  const cleaned = text.trim();
+  if (!cleaned) return;
+  const targetUri = cachedSpeechUri(cacheKey, cleaned, language);
+  try {
+    const info = await FileSystem.getInfoAsync(targetUri);
+    if (info.exists && (info.size ?? 1) > 400) {
+      await playAudioUri(targetUri, false);
+      return;
+    }
+  } catch {
+    // Fall through to network fetch if cache check fails
+  }
+  const base64Audio = await fetchTtsBase64(cleaned, language);
+  await FileSystem.writeAsStringAsync(targetUri, base64Audio, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  await playAudioUri(targetUri, false);
 }

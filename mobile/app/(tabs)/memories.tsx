@@ -48,6 +48,7 @@ function VintageJournalArtwork() {
 
 export default function MemoriesScreen() {
   const { senior, language, setOrbState, speakCurrentSpeech } = useMilo();
+  const isKn = language === "kn";
   const [stories, setStories] = useState<MemoryStory[]>([]);
   const [filter, setFilter] = useState<"all" | "shared" | "private">("all");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -142,7 +143,7 @@ export default function MemoriesScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.headerRow}>
-          <Text style={styles.screenTitle}>Memory Lane</Text>
+          <Text style={styles.screenTitle}>{isKn ? "ನೆನಪಿನ ಹಾದಿ" : "Memory Lane"}</Text>
           <Pressable
             onPress={() => setSearchOpen((v) => !v)}
             style={styles.searchBtn}
@@ -156,7 +157,7 @@ export default function MemoriesScreen() {
           <TextInput
             value={query}
             onChangeText={setQuery}
-            placeholder="Search stories, tags, or chapters..."
+            placeholder={isKn ? "ಕಥೆಗಳು ಅಥವಾ ಟ್ಯಾಗ್‌ಗಳನ್ನು ಹುಡುಕಿ..." : "Search stories, tags, or chapters..."}
             placeholderTextColor={MILO_COLORS.inkMuted}
             style={styles.searchInput}
           />
@@ -170,7 +171,17 @@ export default function MemoriesScreen() {
               style={[styles.filterPill, filter === f && styles.filterActive]}
             >
               <Text style={[styles.filterText, filter === f && { color: "#070B0E" }]}>
-                {f === "all" ? "All Stories" : f === "shared" ? "Shared" : "Private"}
+                {isKn
+                  ? f === "all"
+                    ? "ಎಲ್ಲಾ ಕಥೆಗಳು"
+                    : f === "shared"
+                      ? "ಹಂಚಿಕೊಂಡವು"
+                      : "ಖಾಸಗಿ"
+                  : f === "all"
+                    ? "All Stories"
+                    : f === "shared"
+                      ? "Shared"
+                      : "Private"}
               </Text>
             </Pressable>
           ))}
@@ -186,29 +197,36 @@ export default function MemoriesScreen() {
               <View style={styles.heroEmptyTop}>
                 <VintageJournalArtwork />
                 <View style={{ flex: 1, gap: 6 }}>
-                  <Text style={styles.emptyTitle}>Your Life-Story Book Awaits</Text>
+                  <Text style={styles.emptyTitle}>
+                    {isKn ? "ನಿಮ್ಮ ಜೀವನ-ಕಥೆಯ ಪುಸ್ತಕ ಕಾಯುತ್ತಿದೆ" : "Your Life-Story Book Awaits"}
+                  </Text>
                   <Text style={styles.emptyBody}>
-                    Tap "Add a Memory" below to preserve a cherished moment—or share a story while
-                    talking to Milo and save it here.
+                    {isKn
+                      ? 'ಮಧುರ ನೆನಪನ್ನು ಉಳಿಸಲು "ನೆನಪು ಸೇರಿಸಿ" ಒತ್ತಿ—ಅಥವಾ ಮಿಲೋ ಜೊತೆ ಮಾತನಾಡುವಾಗ ಹಂಚಿಕೊಂಡು ಇಲ್ಲಿ ಉಳಿಸಿ.'
+                      : 'Tap "Add a Memory" below to preserve a cherished moment—or share a story while talking to Milo and save it here.'}
                   </Text>
                 </View>
               </View>
               <View style={styles.emptyHintStrip}>
                 <ImageIcon size={14} color={MILO_COLORS.goldGlow} />
                 <Text style={styles.emptyHintText}>
-                  Preserve memories with voice or written chapters
+                  {isKn
+                    ? "ಧ್ವನಿ ಅಥವಾ ಬರಹದ ಮೂಲಕ ನೆನಪುಗಳನ್ನು ಕಾಪಾಡಿ"
+                    : "Preserve memories with voice or written chapters"}
                 </Text>
               </View>
             </LinearGradient>
 
             <Pressable onPress={() => setModalOpen(true)} style={styles.addCta}>
               <Plus size={19} color="#070B0E" strokeWidth={2.5} />
-              <Text style={styles.addCtaText}>Add a Memory</Text>
+              <Text style={styles.addCtaText}>{isKn ? "ನೆನಪು ಸೇರಿಸಿ" : "Add a Memory"}</Text>
             </Pressable>
 
             {/* Start Your Story Timeline Guide (zero fake historical entries) */}
             <View style={styles.timelineCard}>
-              <Text style={styles.timelineTitle}>Start Your Story</Text>
+              <Text style={styles.timelineTitle}>
+                {isKn ? "ನಿಮ್ಮ ಕಥೆಯನ್ನು ಪ್ರಾರಂಭಿಸಿ" : "Start Your Story"}
+              </Text>
               <View style={styles.timelineRow}>
                 <View style={styles.timelineRail}>
                   <View style={styles.timelineDot} />
@@ -216,12 +234,18 @@ export default function MemoriesScreen() {
                   <View style={styles.timelineDot} />
                 </View>
                 <View style={{ flex: 1, gap: 10 }}>
-                  <Text style={styles.timelineItem}>Childhood &amp; family milestones</Text>
-                  <Text style={styles.timelineItem}>First stories captured with Milo</Text>
+                  <Text style={styles.timelineItem}>
+                    {isKn ? "ಬಾಲ್ಯ ಮತ್ತು ಕುಟುಂಬದ ಸಿಹಿ ನೆನಪುಗಳು" : "Childhood & family milestones"}
+                  </Text>
+                  <Text style={styles.timelineItem}>
+                    {isKn ? "ಮಿಲೋ ಜೊತೆ ದಾಖಲಿಸಿದ ಮೊದಲ ಕಥೆಗಳು" : "First stories captured with Milo"}
+                  </Text>
                 </View>
                 <View style={styles.privacyCallout}>
                   <Text style={styles.privacyCalloutText}>
-                    Your memories stay private and are only shared when you toggle Share.
+                    {isKn
+                      ? "ನಿಮ್ಮ ನೆನಪುಗಳು ಖಾಸಗಿಯಾಗಿರುತ್ತವೆ; ನೀವು ಅನುಮತಿಸಿದಾಗ ಮಾತ್ರ ಹಂಚಲಾಗುತ್ತದೆ."
+                      : "Your memories stay private and are only shared when you toggle Share."}
                   </Text>
                 </View>
               </View>
@@ -289,7 +313,13 @@ export default function MemoriesScreen() {
                           <Lock size={15} color={MILO_COLORS.inkMuted} />
                         )}
                         <Text style={styles.shareLabel}>
-                          {story.shared_with_family ? "Shared with family" : "Private to you"}
+                          {isKn
+                            ? story.shared_with_family
+                              ? "ಕುಟುಂಬದೊಂದಿಗೆ ಹಂಚಲಾಗಿದೆ"
+                              : "ನಿಮಗೆ ಮಾತ್ರ ಖಾಸಗಿ"
+                            : story.shared_with_family
+                              ? "Shared with family"
+                              : "Private to you"}
                         </Text>
                       </View>
                       <Switch
@@ -306,7 +336,7 @@ export default function MemoriesScreen() {
 
             <Pressable onPress={() => setModalOpen(true)} style={styles.addCta}>
               <Plus size={19} color="#070B0E" strokeWidth={2.5} />
-              <Text style={styles.addCtaText}>Add a Memory</Text>
+              <Text style={styles.addCtaText}>{isKn ? "ನೆನಪು ಸೇರಿಸಿ" : "Add a Memory"}</Text>
             </Pressable>
           </>
         )}
@@ -315,32 +345,36 @@ export default function MemoriesScreen() {
       <Modal visible={modalOpen} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Add to Memory Lane</Text>
+            <Text style={styles.modalTitle}>
+              {isKn ? "ನೆನಪಿನ ಹಾದಿಗೆ ಸೇರಿಸಿ" : "Add to Memory Lane"}
+            </Text>
             <TextInput
               value={title}
               onChangeText={setTitle}
-              placeholder="Title (e.g., Sunday Mango Harvest)"
+              placeholder={isKn ? "ಶೀರ್ಷಿಕೆ (ಉದಾ: ಭಾನುವಾರದ ಮಾವಿನ ಹಣ್ಣಿನ ಕೊಯ್ಲು)" : "Title (e.g., Sunday Mango Harvest)"}
               placeholderTextColor={MILO_COLORS.inkMuted}
               style={styles.input}
             />
             <TextInput
               value={eraTag}
               onChangeText={setEraTag}
-              placeholder="Chapter or tag (e.g., Childhood, Travel, Family)"
+              placeholder={isKn ? "ಅಧ್ಯಾಯ ಅಥವಾ ಟ್ಯಾಗ್ (ಉದಾ: ಬಾಲ್ಯ, ಪ್ರವಾಸ, ಕುಟುಂಬ)" : "Chapter or tag (e.g., Childhood, Travel, Family)"}
               placeholderTextColor={MILO_COLORS.inkMuted}
               style={styles.input}
             />
             <TextInput
               value={storyText}
               onChangeText={setStoryText}
-              placeholder="Write your memory..."
+              placeholder={isKn ? "ನಿಮ್ಮ ನೆನಪನ್ನು ಬರೆಯಿರಿ..." : "Write your memory..."}
               placeholderTextColor={MILO_COLORS.inkMuted}
               multiline
               numberOfLines={5}
               style={[styles.input, { minHeight: 112, textAlignVertical: "top" }]}
             />
             <View style={styles.shareBar}>
-              <Text style={styles.shareLabel}>Share with authorized family</Text>
+              <Text style={styles.shareLabel}>
+                {isKn ? "ಅನುಮೋದಿತ ಕುಟುಂಬದೊಂದಿಗೆ ಹಂಚಿಕೊಳ್ಳಿ" : "Share with authorized family"}
+              </Text>
               <Switch
                 value={shareWithFamily}
                 onValueChange={setShareWithFamily}
@@ -350,10 +384,10 @@ export default function MemoriesScreen() {
             </View>
             <View style={styles.modalActions}>
               <Pressable onPress={() => setModalOpen(false)} style={styles.cancelBtn}>
-                <Text style={styles.cancelText}>Cancel</Text>
+                <Text style={styles.cancelText}>{isKn ? "ರದ್ದು" : "Cancel"}</Text>
               </Pressable>
               <Pressable onPress={() => void handleSave()} style={styles.saveBtn}>
-                <Text style={styles.saveText}>Save Story</Text>
+                <Text style={styles.saveText}>{isKn ? "ಕಥೆ ಉಳಿಸಿ" : "Save Story"}</Text>
               </Pressable>
             </View>
           </View>

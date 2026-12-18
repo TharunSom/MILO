@@ -113,6 +113,7 @@ export default function TalkStudioScreen() {
     }
   };
 
+  const isKn = language === "kn";
   const isListening = conversationPhase === "listening";
   const isProcessing = sendingChat || conversationPhase === "processing";
 
@@ -126,16 +127,28 @@ export default function TalkStudioScreen() {
 
   const stateTitle =
     voiceState === "listening"
-      ? "Listening — speak naturally"
+      ? isKn
+        ? "ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದ್ದೇನೆ — ಸಹಜವಾಗಿ ಮಾತನಾಡಿ"
+        : "Listening — speak naturally"
       : voiceState === "processing"
-        ? "Thinking..."
+        ? isKn
+          ? "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ..."
+          : "Thinking..."
         : voiceState === "speaking"
-          ? "Speaking..."
+          ? isKn
+            ? "ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ..."
+            : "Speaking..."
           : voiceMode === "standby"
-            ? 'Say "Hey Milo" to wake'
+            ? isKn
+              ? 'ಎಚ್ಚರಿಸಲು "ಹೇ ಮಿಲೋ" ಎನ್ನಿ'
+              : 'Say "Hey Milo" to wake'
             : orbExpression === "laugh"
-              ? "Laughing with you"
-              : "Tap Mic to Talk";
+              ? isKn
+                ? "ನಿಮ್ಮೊಂದಿಗೆ ನಗುತ್ತಿದ್ದೇನೆ"
+                : "Laughing with you"
+              : isKn
+                ? "ಮಾತನಾಡಲು ಮೈಕ್ ಒತ್ತಿ"
+                : "Tap Mic to Talk";
 
   const lastAssistantTurn = [...conversationTurns]
     .reverse()
@@ -161,7 +174,7 @@ export default function TalkStudioScreen() {
             >
               <ChevronLeft size={20} color={MILO_COLORS.ink} />
             </Pressable>
-            <Text style={styles.topTitle}>Talk with Milo</Text>
+            <Text style={styles.topTitle}>{isKn ? "ಮಿಲೋ ಜೊತೆ ಮಾತು" : "Talk with Milo"}</Text>
             <View style={styles.topRightRow}>
               <Pressable
                 onPress={() => {
@@ -190,19 +203,32 @@ export default function TalkStudioScreen() {
                   ]}
                 >
                   {voiceMode === "conversation"
-                    ? "Live · Pause"
+                    ? isKn
+                      ? "ನೇರ · ನಿಲ್ಲಿಸಿ"
+                      : "Live · Pause"
                     : voiceMode === "standby"
-                      ? "Standby"
-                      : "Paused"}
+                      ? isKn
+                        ? "ಸಿದ್ಧ"
+                        : "Standby"
+                      : isKn
+                        ? "ವಿರಾಮ"
+                        : "Paused"}
                 </Text>
               </Pressable>
 
               <Pressable
-                onPress={() => void sendMessage("Tell me a short cheerful robot joke!", true)}
+                onPress={() =>
+                  void sendMessage(
+                    isKn
+                      ? "ಒಂದು ಚಿಕ್ಕ, ಖುಷಿಕೊಡುವ ರೋಬೋಟ್ ತಮಾಷೆ ಹೇಳಿ!"
+                      : "Tell me a short cheerful robot joke!",
+                    true
+                  )
+                }
                 style={styles.jokeChip}
               >
                 <Smile size={14} color={MILO_COLORS.goldGlow} />
-                <Text style={styles.jokeChipText}>Joke</Text>
+                <Text style={styles.jokeChipText}>{isKn ? "ತಮಾಷೆ" : "Joke"}</Text>
               </Pressable>
             </View>
           </View>
@@ -245,18 +271,22 @@ export default function TalkStudioScreen() {
                 </Text>
                 <Text style={styles.captionHint}>
                   {voiceMode === "conversation"
-                    ? "Hands-free active — pause briefly when done speaking · Tap for keyboard"
-                    : "Tap card to open conversation & keyboard"}
+                    ? isKn
+                      ? "ಹ್ಯಾಂಡ್ಸ್-ಫ್ರೀ ಸಕ್ರಿಯವಾಗಿದೆ — ಮಾತು ಮುಗಿದಾಗ ಸ್ವಲ್ಪ ನಿಲ್ಲಿ · ಟೈಪ್ ಮಾಡಲು ಒತ್ತಿ"
+                      : "Hands-free active — pause briefly when done speaking · Tap for keyboard"
+                    : isKn
+                      ? "ಸಂಭಾಷಣೆ ಮತ್ತು ಕೀಬೋರ್ಡ್ ತೆರೆಯಲು ಒತ್ತಿ"
+                      : "Tap card to open conversation & keyboard"}
                 </Text>
               </Pressable>
             </View>
           ) : (
             <View style={styles.transcriptWrap}>
               <View style={styles.transcriptHeader}>
-                <Text style={styles.transcriptTitle}>Conversation</Text>
+                <Text style={styles.transcriptTitle}>{isKn ? "ಸಂಭಾಷಣೆ" : "Conversation"}</Text>
                 <Pressable onPress={() => setShowTranscript(false)} style={styles.closeTranscript}>
                   <X size={15} color={MILO_COLORS.tealGlow} />
-                  <Text style={styles.closeText}>Orb View</Text>
+                  <Text style={styles.closeText}>{isKn ? "ಆರ್ಬ್ ನೋಟ" : "Orb View"}</Text>
                 </Pressable>
               </View>
 
@@ -267,7 +297,9 @@ export default function TalkStudioScreen() {
               >
                 {conversationTurns.length === 0 ? (
                   <Text style={styles.emptyHistory}>
-                    Say "Hey Milo" or speak naturally—Milo remembers your stories, preferences, and jokes.
+                    {isKn
+                      ? '"ಹೇ ಮಿಲೋ" ಎನ್ನಿ ಅಥವಾ ಸಹಜವಾಗಿ ಮಾತನಾಡಿ—ಮಿಲೋ ನಿಮ್ಮ ಕಥೆಗಳು ಮತ್ತು ತಮಾಷೆಗಳನ್ನು ನೆನಪಿಟ್ಟುಕೊಳ್ಳುತ್ತಾನೆ.'
+                      : 'Say "Hey Milo" or speak naturally—Milo remembers your stories, preferences, and jokes.'}
                   </Text>
                 ) : (
                   conversationTurns.map((turn) => {
@@ -298,7 +330,9 @@ export default function TalkStudioScreen() {
 
           {safetyResource && (
             <View style={styles.safetyCard}>
-              <Text style={styles.safetyTitle}>Immediate Support Resource</Text>
+              <Text style={styles.safetyTitle}>
+                {isKn ? "ತುರ್ತು ಬೆಂಬಲ ಸಹಾಯವಾಣಿ" : "Immediate Support Resource"}
+              </Text>
               <Text style={styles.safetyBody}>{safetyResource}</Text>
             </View>
           )}
@@ -306,12 +340,14 @@ export default function TalkStudioScreen() {
           {storyCandidate && (
             <View style={styles.storyBanner}>
               <View style={{ flex: 1 }}>
-                <Text style={styles.storyBannerLabel}>Save to Memory Lane?</Text>
+                <Text style={styles.storyBannerLabel}>
+                  {isKn ? "ನೆನಪಿನ ಪುಸ್ತಕದಲ್ಲಿ ಉಳಿಸಬೇಕೇ?" : "Save to Memory Lane?"}
+                </Text>
                 <Text style={styles.storyBannerTitle}>{storyCandidate.title}</Text>
               </View>
               <Pressable onPress={() => void saveSuggestedStory()} style={styles.saveStoryBtn}>
                 <BookmarkPlus size={15} color="#050B0C" />
-                <Text style={styles.saveStoryText}>Save</Text>
+                <Text style={styles.saveStoryText}>{isKn ? "ಉಳಿಸಿ" : "Save"}</Text>
               </Pressable>
             </View>
           )}

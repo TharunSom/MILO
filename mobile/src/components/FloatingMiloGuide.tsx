@@ -6,6 +6,7 @@ import { MILO_COLORS } from "../theme/tokens";
 
 export function FloatingMiloGuide() {
   const {
+    language,
     orbExpression,
     orbSpeech,
     askMiloJoke,
@@ -23,20 +24,35 @@ export function FloatingMiloGuide() {
     return null;
   }
 
+  const isKn = language === "kn";
   const wakeActive = voiceMode !== "off";
   const statusLabel = voiceSpeaking
-    ? "Speaking"
+    ? isKn
+      ? "ಮಾತನಾಡುತ್ತಿದ್ದೇನೆ"
+      : "Speaking"
     : conversationPhase === "listening"
-      ? "Listening"
+      ? isKn
+        ? "ಕೇಳುತ್ತಿದ್ದೇನೆ"
+        : "Listening"
       : conversationPhase === "processing"
-        ? "Thinking"
+        ? isKn
+          ? "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ"
+          : "Thinking"
         : voiceMode === "standby"
-          ? "Hey Milo"
+          ? isKn
+            ? "ಹೇ ಮಿಲೋ"
+            : "Hey Milo"
           : orbExpression === "laugh"
-            ? "Playful"
+            ? isKn
+              ? "ಖುಷಿ"
+              : "Playful"
             : orbExpression === "care"
-              ? "Supportive"
-              : "Ready";
+              ? isKn
+                ? "ಕಾಳಜಿ"
+                : "Supportive"
+              : isKn
+                ? "ಸಿದ್ಧ"
+                : "Ready";
 
   const onToggleWake = () => {
     if (voiceMode === "conversation") {
@@ -65,7 +81,7 @@ export function FloatingMiloGuide() {
               >
                 <Mic size={11} color={wakeActive ? "#070B0E" : MILO_COLORS.tealGlow} />
                 <Text style={[styles.actionText, wakeActive && { color: "#070B0E" }]}>
-                  Hey Milo
+                  {isKn ? "ಹೇ ಮಿಲೋ" : "Hey Milo"}
                 </Text>
               </Pressable>
               <Pressable
@@ -74,7 +90,7 @@ export function FloatingMiloGuide() {
                 accessibilityLabel="Ask Milo for a joke"
               >
                 <Smile size={11} color={MILO_COLORS.tealGlow} />
-                <Text style={styles.actionText}>Joke</Text>
+                <Text style={styles.actionText}>{isKn ? "ತಮಾಷೆ" : "Joke"}</Text>
               </Pressable>
               <Pressable
                 onPress={() => void speakCurrentSpeech()}
@@ -83,7 +99,7 @@ export function FloatingMiloGuide() {
               >
                 <Volume2 size={11} color={voiceSpeaking ? "#070B0E" : MILO_COLORS.tealGlow} />
                 <Text style={[styles.actionText, voiceSpeaking && { color: "#070B0E" }]}>
-                  Voice
+                  {isKn ? "ಧ್ವನಿ" : "Voice"}
                 </Text>
               </Pressable>
               <Pressable

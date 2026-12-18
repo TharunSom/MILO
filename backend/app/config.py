@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = "qXpMhyvQqiRxWQs4qSSB"
     elevenlabs_kannada_voice_id: str = "GZ06CDMlnfEWHVD8qkrc"
-    elevenlabs_model_id: str = "eleven_multilingual_v2"
+    elevenlabs_model_id: str = "eleven_flash_v2_5"
+    elevenlabs_kannada_model_id: str = "eleven_v3"
     app_env: str = "development"
     cors_origins: str = "*"
 

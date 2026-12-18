@@ -97,6 +97,7 @@ export default function YouSettingsScreen() {
   };
 
   const consent = senior?.consent;
+  const isKn = language === "kn";
 
   return (
     <LinearGradient colors={["#070B0E", "#0A161A", "#070B0E"]} style={{ flex: 1 }}>
@@ -108,25 +109,30 @@ export default function YouSettingsScreen() {
         <View style={styles.profileCard}>
           <MiloOrb expression="calm" size={62} />
           <View style={{ flex: 1, gap: 4 }}>
-            <Text style={styles.name}>{senior?.full_name || "Your Profile"}</Text>
+            <Text style={styles.name}>
+              {senior?.full_name || (isKn ? "ನಿಮ್ಮ ಪ್ರೊಫೈಲ್" : "Your Profile")}
+            </Text>
             <View style={styles.metaRow}>
               <View style={styles.onlineDot} />
               <Text style={styles.meta}>
-                {senior?.preferred_name || "Friend"} · {senior?.city || "Location unset"}
+                {senior?.preferred_name || (isKn ? "ಸ್ನೇಹಿತರೆ" : "Friend")} ·{" "}
+                {senior?.city || (isKn ? "ಸ್ಥಳ ನೀಡಿಲ್ಲ" : "Location unset")}
               </Text>
             </View>
           </View>
         </View>
 
-        <Text style={styles.groupLabel}>CONVERSATION PREFERENCES</Text>
+        <Text style={styles.groupLabel}>
+          {isKn ? "ಸಂಭಾಷಣೆ ಆದ್ಯತೆಗಳು" : "CONVERSATION PREFERENCES"}
+        </Text>
         <View style={styles.groupBox}>
           <Pressable onPress={() => void toggleLanguage()} style={styles.langRow}>
             <Globe size={18} color={MILO_COLORS.tealGlow} />
             <View style={{ flex: 1 }}>
-              <Text style={styles.rowTitle}>Language</Text>
+              <Text style={styles.rowTitle}>{isKn ? "ಭಾಷೆ" : "Language"}</Text>
               <Text style={styles.rowSub}>
-                {language === "kn"
-                  ? "ಕನ್ನಡ (Tap to switch to English)"
+                {isKn
+                  ? "ಕನ್ನಡ (ಇಂಗ್ಲಿಷ್‌ಗೆ ಬದಲಾಯಿಸಲು ಒತ್ತಿ)"
                   : "English (Tap to switch to Kannada)"}
               </Text>
             </View>
@@ -136,13 +142,15 @@ export default function YouSettingsScreen() {
           </Pressable>
 
           <View style={styles.paceBlock}>
-            <Text style={styles.rowTitle}>Milo Response Pace</Text>
+            <Text style={styles.rowTitle}>
+              {isKn ? "ಮಿಲೋ ಉತ್ತರದ ಶೈಲಿ" : "Milo Response Pace"}
+            </Text>
             <View style={styles.segmentedTrack}>
               {(
                 [
-                  ["short", "Short"],
-                  ["balanced", "Balanced"],
-                  ["warm_detailed", "Warm"],
+                  ["short", isKn ? "ಚುಟುಕು" : "Short"],
+                  ["balanced", isKn ? "ಸಮತೋಲಿತ" : "Balanced"],
+                  ["warm_detailed", isKn ? "ವಿವರ" : "Warm"],
                 ] as const
               ).map(([key, label]) => {
                 const active = (senior?.response_length || "balanced") === key;
@@ -164,14 +172,28 @@ export default function YouSettingsScreen() {
 
         {consent && (
           <>
-            <Text style={styles.groupLabel}>CAREGIVER CONSENT &amp; PRIVACY</Text>
+            <Text style={styles.groupLabel}>
+              {isKn ? "ಕುಟುಂಬ ಅನುಮತಿ & ಗೌಪ್ಯತೆ" : "CAREGIVER CONSENT & PRIVACY"}
+            </Text>
             <View style={styles.consentStack}>
               {(
                 [
-                  ["share_wellbeing_trends", "Share Wellbeing Trends"],
-                  ["share_checkin_history", "Share Daily Check-ins"],
-                  ["share_safety_alerts", "Share Safety & SOS Alerts"],
-                  ["share_approved_memories", "Share Approved Memories"],
+                  [
+                    "share_wellbeing_trends",
+                    isKn ? "ಕ್ಷೇಮ ಪ್ರವೃತ್ತಿ ಹಂಚಿಕೊಳ್ಳಿ" : "Share Wellbeing Trends",
+                  ],
+                  [
+                    "share_checkin_history",
+                    isKn ? "ದೈನಂದಿನ ಚೆಕ್-ಇನ್ ಹಂಚಿಕೊಳ್ಳಿ" : "Share Daily Check-ins",
+                  ],
+                  [
+                    "share_safety_alerts",
+                    isKn ? "ಸುರಕ್ಷತೆ & ಎಸ್‌ಒಎಸ್ ಎಚ್ಚರಿಕೆ ಹಂಚಿ" : "Share Safety & SOS Alerts",
+                  ],
+                  [
+                    "share_approved_memories",
+                    isKn ? "ಅನುಮೋದಿತ ನೆನಪುಗಳನ್ನು ಹಂಚಿ" : "Share Approved Memories",
+                  ],
                 ] as const
               ).map(([key, label]) => (
                 <View key={key} style={styles.consentCard}>
@@ -189,16 +211,18 @@ export default function YouSettingsScreen() {
           </>
         )}
 
-        <Text style={styles.groupLabel}>FAMILY CONNECT</Text>
+        <Text style={styles.groupLabel}>{isKn ? "ಕುಟುಂಬ ಸಂಪರ್ಕ" : "FAMILY CONNECT"}</Text>
         <View style={styles.groupBox}>
           <View style={styles.boxHeader}>
             <KeyRound size={17} color={MILO_COLORS.goldGlow} />
-            <Text style={styles.rowTitle}>Authorize Family Caregiver</Text>
+            <Text style={styles.rowTitle}>
+              {isKn ? "ಕುಟುಂಬ ಸದಸ್ಯರಿಗೆ ಅನುಮತಿ ನೀಡಿ" : "Authorize Family Caregiver"}
+            </Text>
           </View>
           <TextInput
             value={caregiverName}
             onChangeText={setCaregiverName}
-            placeholder="Caregiver Name"
+            placeholder={isKn ? "ಹೆಸರು" : "Caregiver Name"}
             placeholderTextColor={MILO_COLORS.inkMuted}
             style={styles.input}
           />
@@ -206,30 +230,36 @@ export default function YouSettingsScreen() {
             <TextInput
               value={relationship}
               onChangeText={setRelationship}
-              placeholder="Relationship"
+              placeholder={isKn ? "ಸಂಬಂಧ" : "Relationship"}
               placeholderTextColor={MILO_COLORS.inkMuted}
               style={[styles.input, { flex: 1 }]}
             />
             <TextInput
               value={caregiverPhone}
               onChangeText={setCaregiverPhone}
-              placeholder="Phone"
+              placeholder={isKn ? "ಫೋನ್" : "Phone"}
               keyboardType="phone-pad"
               placeholderTextColor={MILO_COLORS.inkMuted}
               style={[styles.input, { flex: 1 }]}
             />
           </View>
           <Pressable onPress={() => void addCaregiver()} style={styles.primaryPill}>
-            <Text style={styles.primaryText}>Authorize Caregiver</Text>
+            <Text style={styles.primaryText}>
+              {isKn ? "ಕುಟುಂಬ ಸದಸ್ಯರನ್ನು ಸೇರಿಸಿ" : "Authorize Caregiver"}
+            </Text>
           </Pressable>
-          {lastCode && <Text style={styles.codeNote}>Access Code: {lastCode}</Text>}
+          {lastCode && (
+            <Text style={styles.codeNote}>
+              {isKn ? `ಪ್ರವೇಶ ಕೋಡ್: ${lastCode}` : `Access Code: ${lastCode}`}
+            </Text>
+          )}
         </View>
 
-        <Text style={styles.groupLabel}>PROTOTYPE SERVER</Text>
+        <Text style={styles.groupLabel}>{isKn ? "ಸರ್ವರ್ ಸೆಟ್ಟಿಂಗ್ಸ್" : "PROTOTYPE SERVER"}</Text>
         <View style={styles.groupBox}>
           <View style={styles.boxHeader}>
             <Server size={17} color={MILO_COLORS.inkSecondary} />
-            <Text style={styles.rowTitle}>Backend API URL</Text>
+            <Text style={styles.rowTitle}>{isKn ? "ಬ್ಯಾಕ್‌ಎಂಡ್ API URL" : "Backend API URL"}</Text>
           </View>
           <TextInput
             value={serverUrl}
@@ -241,10 +271,14 @@ export default function YouSettingsScreen() {
           />
           <View style={{ flexDirection: "row", gap: 10 }}>
             <Pressable onPress={() => void saveServer()} style={[styles.secondaryPill, { flex: 1 }]}>
-              <Text style={styles.secondaryText}>Test &amp; Save</Text>
+              <Text style={styles.secondaryText}>
+                {isKn ? "ಪರೀಕ್ಷಿಸಿ & ಉಳಿಸಿ" : "Test & Save"}
+              </Text>
             </Pressable>
             <Pressable onPress={() => void resetAutoServer()} style={[styles.secondaryPill, { flex: 1 }]}>
-              <Text style={styles.secondaryText}>Auto-Detect</Text>
+              <Text style={styles.secondaryText}>
+                {isKn ? "ಸ್ವಯಂ ಪತ್ತೆ" : "Auto-Detect"}
+              </Text>
             </Pressable>
           </View>
         </View>

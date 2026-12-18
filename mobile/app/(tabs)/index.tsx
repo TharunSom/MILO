@@ -117,6 +117,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const {
     senior,
+    language,
     orbExpression,
     voiceSpeaking,
     voiceMode,
@@ -124,6 +125,7 @@ export default function HomeScreen() {
     askMiloJoke,
     startConversation,
   } = useMilo();
+  const isKn = language === "kn";
   const [wellbeing, setWellbeing] = useState<WellbeingSnapshot | null>(null);
   const [latestCheckin, setLatestCheckin] = useState<CheckinRecord | null>(null);
   const [memoriesCount, setMemoriesCount] = useState(0);
@@ -182,10 +184,47 @@ export default function HomeScreen() {
   };
 
   const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? "Good Morning," : hour < 17 ? "Good Afternoon," : "Good Evening,";
-  const periodLabel = hour < 12 ? "Morning" : hour < 17 ? "Afternoon" : "Evening";
+  const greeting = isKn
+    ? hour < 12
+      ? "ಶುಭೋದಯ,"
+      : hour < 17
+        ? "ಶುಭ ಮಧ್ಯಾಹ್ನ,"
+        : "ಶುಭ ಸಂಜೆ,"
+    : hour < 12
+      ? "Good Morning,"
+      : hour < 17
+        ? "Good Afternoon,"
+        : "Good Evening,";
+  const periodLabel = isKn
+    ? hour < 12
+      ? "ಬೆಳಗಿನ"
+      : hour < 17
+        ? "ಮಧ್ಯಾಹ್ನದ"
+        : "ಸಂಜೆಯ"
+    : hour < 12
+      ? "Morning"
+      : hour < 17
+        ? "Afternoon"
+        : "Evening";
   const caregivers = (senior as { caregivers?: Array<{ caregiver_name: string }> } | null)?.caregivers || [];
+
+  const levelKn = (lvl: string | null | undefined) => {
+    if (!lvl) return "ಸಿದ್ಧ";
+    if (lvl === "High") return "ಉತ್ತಮ";
+    if (lvl === "Medium") return "ಮಧ್ಯಮ";
+    if (lvl === "Low") return "ಕಡಿಮೆ";
+    return lvl;
+  };
+  const moodKn = (m: string | null | undefined) => {
+    const map: Record<string, string> = {
+      Great: "ತುಂಬಾ ಚೆನ್ನಾಗಿ",
+      Good: "ಚೆನ್ನಾಗಿ",
+      Okay: "ಪರವಾಗಿಲ್ಲ",
+      "Not well": "ಸರಿ ಇಲ್ಲ",
+      "Need support": "ಬೆಂಬಲ ಬೇಕು",
+    };
+    return m ? map[m] || m : "ಗುರುತಿಸಿಲ್ಲ";
+  };
 
   return (
     <LinearGradient colors={["#070B0E", "#0A161A", "#070B0E"]} style={{ flex: 1 }}>
@@ -210,10 +249,12 @@ export default function HomeScreen() {
               <Text style={styles.greetingTitle}>
                 {greeting}
                 {"\n"}
-                {senior?.preferred_name || "Friend"}
+                {senior?.preferred_name || (isKn ? "ಸ್ನೇಹಿತರೆ" : "Friend")}
               </Text>
               <Text style={styles.greetingSub}>
-                I'm Milo, your companion. What can I do for you?
+                {isKn
+                  ? "ನಾನು ಮಿಲೋ, ನಿಮ್ಮ ಜೊತೆಗಾರ. ನಿಮಗೆ ಹೇಗೆ ಸಹಾಯ ಮಾಡಲಿ?"
+                  : "I'm Milo, your companion. What can I do for you?"}
               </Text>
             </View>
 
@@ -236,9 +277,13 @@ export default function HomeScreen() {
           >
             <Mic size={16} color={MILO_COLORS.ink} />
             <Text style={styles.speakPillText}>
-              {voiceMode === "standby"
-                ? 'Say "Hey Milo" or Tap to Talk'
-                : "Tap to Speak with Milo"}
+              {isKn
+                ? voiceMode === "standby"
+                  ? '"ಹೇ ಮಿಲೋ" ಎನ್ನಿ ಅಥವಾ ಒತ್ತಿ ಮಾತನಾಡಿ'
+                  : "ಮಿಲೋ ಜೊತೆ ಮಾತನಾಡಲು ಒತ್ತಿ"
+                : voiceMode === "standby"
+                  ? 'Say "Hey Milo" or Tap to Talk'
+                  : "Tap to Speak with Milo"}
             </Text>
             <MiniSoundBars />
           </Pressable>
@@ -257,38 +302,55 @@ export default function HomeScreen() {
 
           <View style={styles.wbMiddle}>
             <View style={styles.wbStatusRow}>
-              <Text style={styles.wbOverline}>Wellbeing Index · </Text>
+              <Text style={styles.wbOverline}>
+                {isKn ? "ಕ್ಷೇಮ ಸೂಚ್ಯಂಕ · " : "Wellbeing Index · "}
+              </Text>
               <View style={styles.liveStatusDot} />
               <Text style={[styles.wbOverline, { color: MILO_COLORS.tealGlow }]}>
-                {wellbeing ? wellbeing.level : "Ready"}
+                {isKn
+                  ? levelKn(wellbeing ? wellbeing.level : null)
+                  : wellbeing
+                    ? wellbeing.level
+                    : "Ready"}
               </Text>
             </View>
 
             <Text style={styles.wbTitle}>
-              {latestCheckin ? "Log today's update" : "Log your first check-in"}
+              {isKn
+                ? latestCheckin
+                  ? "ಇಂದಿನ ಸ್ಥಿತಿ ನವೀಕರಿಸಿ"
+                  : "ನಿಮ್ಮ ಮೊದಲ ಚೆಕ್-ಇನ್ ದಾಖಲಿಸಿ"
+                : latestCheckin
+                  ? "Log today's update"
+                  : "Log your first check-in"}
             </Text>
             <Text style={styles.wbHelper}>
-              Tap to record your mood, sleep &amp; energy
+              {isKn
+                ? "ಮನಸ್ಥಿತಿ, ನಿದ್ದೆ ಮತ್ತು ಚೈತನ್ಯವನ್ನು ದಾಖಲಿಸಲು ಒತ್ತಿ"
+                : "Tap to record your mood, sleep & energy"}
             </Text>
 
             <View style={styles.wbChips}>
               <View style={styles.wbChip}>
                 <Sparkles size={11} color={MILO_COLORS.tealGlow} />
                 <Text style={styles.wbChipText}>
-                  Mood: {latestCheckin ? latestCheckin.mood : "Unset"}
+                  {isKn
+                    ? `ಮನಸ್ಥಿತಿ: ${moodKn(latestCheckin?.mood)}`
+                    : `Mood: ${latestCheckin ? latestCheckin.mood : "Unset"}`}
                 </Text>
               </View>
               <View style={styles.wbChip}>
                 <Moon size={11} color="#A5B4FC" />
                 <Text style={styles.wbChipText}>
-                  Sleep: {latestCheckin ? `${latestCheckin.sleep_hours}h` : "--"}
+                  {isKn ? "ನಿದ್ದೆ: " : "Sleep: "}
+                  {latestCheckin ? `${latestCheckin.sleep_hours}h` : "--"}
                 </Text>
               </View>
             </View>
           </View>
 
           <View style={styles.checkinBtn}>
-            <Text style={styles.checkinBtnText}>Check-In</Text>
+            <Text style={styles.checkinBtnText}>{isKn ? "ಚೆಕ್-ಇನ್" : "Check-In"}</Text>
             <ArrowRight size={13} color="#070B0E" />
           </View>
         </Pressable>
@@ -309,10 +371,14 @@ export default function HomeScreen() {
                 <BookOpen size={17} color="#E9D5FF" />
               </View>
               <View>
-                <Text style={styles.bentoTitle}>Memory Lane</Text>
-                <Text style={styles.bentoSub}>Preserve your life stories</Text>
+                <Text style={styles.bentoTitle}>{isKn ? "ನೆನಪಿನ ಹಾದಿ" : "Memory Lane"}</Text>
+                <Text style={styles.bentoSub}>
+                  {isKn ? "ನಿಮ್ಮ ಜೀವನ ಕಥೆಗಳನ್ನು ಉಳಿಸಿ" : "Preserve your life stories"}
+                </Text>
                 <Text style={styles.bentoStat}>
-                  {memoriesCount} {memoriesCount === 1 ? "memory saved" : "memories saved"}
+                  {isKn
+                    ? `${memoriesCount} ನೆನಪುಗಳು ಉಳಿಸಲಾಗಿದೆ`
+                    : `${memoriesCount} ${memoriesCount === 1 ? "memory saved" : "memories saved"}`}
                 </Text>
               </View>
             </LinearGradient>
@@ -335,9 +401,13 @@ export default function HomeScreen() {
                 <PuzzleArtwork />
               </View>
               <View>
-                <Text style={styles.bentoTitle}>Mind Games</Text>
-                <Text style={styles.bentoSub}>Daily brain puzzles</Text>
-                <Text style={styles.bentoStat}>Play now · {puzzleCount} solved</Text>
+                <Text style={styles.bentoTitle}>{isKn ? "ಮೆದುಳಿನ ಆಟಗಳು" : "Mind Games"}</Text>
+                <Text style={styles.bentoSub}>
+                  {isKn ? "ದೈನಂದಿನ ಬುದ್ಧಿಮತ್ತೆ ಒಗಟುಗಳು" : "Daily brain puzzles"}
+                </Text>
+                <Text style={styles.bentoStat}>
+                  {isKn ? `ಆಡಿ · ${puzzleCount} ಬಿಡಿಸಲಾಗಿದೆ` : `Play now · ${puzzleCount} solved`}
+                </Text>
               </View>
             </LinearGradient>
           </Pressable>
@@ -359,9 +429,13 @@ export default function HomeScreen() {
                 <CrescentArtwork />
               </View>
               <View>
-                <Text style={styles.bentoTitle}>Relax &amp; Listen</Text>
-                <Text style={styles.bentoSub}>Calming voice &amp; books</Text>
-                <Text style={styles.bentoStat}>Unwind anytime</Text>
+                <Text style={styles.bentoTitle}>{isKn ? "ವಿಶ್ರಾಂತಿ & ಕೇಳಿ" : "Relax & Listen"}</Text>
+                <Text style={styles.bentoSub}>
+                  {isKn ? "ಶಾಂತ ಧ್ವನಿ ಮತ್ತು ಪುಸ್ತಕಗಳು" : "Calming voice & books"}
+                </Text>
+                <Text style={styles.bentoStat}>
+                  {isKn ? "ಯಾವಾಗ ಬೇಕಾದರೂ ಕೇಳಿ" : "Unwind anytime"}
+                </Text>
               </View>
             </LinearGradient>
           </Pressable>
@@ -389,13 +463,16 @@ export default function HomeScreen() {
                 </View>
               </View>
               <View>
-                <Text style={styles.bentoTitle}>Family Connect</Text>
+                <Text style={styles.bentoTitle}>{isKn ? "ಕುಟುಂಬ ಸಂಪರ್ಕ" : "Family Connect"}</Text>
                 <Text style={styles.bentoSub} numberOfLines={1}>
                   {caregivers.length > 0
                     ? caregivers.map((c) => c.caregiver_name).slice(0, 2).join(" & ")
-                    : senior?.emergency_contact_name || "Add family contact"}
+                    : senior?.emergency_contact_name ||
+                      (isKn ? "ಕುಟುಂಬದ ಸಂಪರ್ಕ ಸೇರಿಸಿ" : "Add family contact")}
                 </Text>
-                <Text style={styles.bentoStat}>{caregivers.length} authorized</Text>
+                <Text style={styles.bentoStat}>
+                  {isKn ? `${caregivers.length} ಅನುಮೋದಿತ` : `${caregivers.length} authorized`}
+                </Text>
               </View>
             </LinearGradient>
           </Pressable>
@@ -404,9 +481,11 @@ export default function HomeScreen() {
         {/* Your Schedule Section */}
         <View style={styles.scheduleSection}>
           <View style={styles.scheduleHeader}>
-            <Text style={styles.scheduleHeading}>Your {periodLabel} Schedule</Text>
+            <Text style={styles.scheduleHeading}>
+              {isKn ? `ನಿಮ್ಮ ${periodLabel} ವೇಳಾಪಟ್ಟಿ` : `Your ${periodLabel} Schedule`}
+            </Text>
             <Pressable onPress={() => navigateAndWalk("/relax", "relax")}>
-              <Text style={styles.scheduleLink}>Manage →</Text>
+              <Text style={styles.scheduleLink}>{isKn ? "ನಿರ್ವಹಿಸಿ →" : "Manage →"}</Text>
             </Pressable>
           </View>
 
@@ -419,8 +498,12 @@ export default function HomeScreen() {
                 <Clock size={18} color={MILO_COLORS.tealGlow} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.remTitle}>Add Medicine, Water &amp; Walk Times</Text>
-                <Text style={styles.remSub}>Tap to schedule your real daily reminders</Text>
+                <Text style={styles.remTitle}>
+                  {isKn ? "ಔಷಧಿ, ನೀರು ಮತ್ತು ನಡಿಗೆಯ ಸಮಯ ಸೇರಿಸಿ" : "Add Medicine, Water & Walk Times"}
+                </Text>
+                <Text style={styles.remSub}>
+                  {isKn ? "ದೈನಂದಿನ ಜ್ಞಾಪನೆಗಳನ್ನು ಸೇರಿಸಲು ಒತ್ತಿ" : "Tap to schedule your real daily reminders"}
+                </Text>
               </View>
               <ChevronRight size={18} color={MILO_COLORS.inkMuted} />
             </Pressable>
@@ -455,7 +538,7 @@ export default function HomeScreen() {
                       color={doneToday ? "#070B0E" : MILO_COLORS.tealGlow}
                     />
                     <Text style={[styles.doneText, doneToday && { color: "#070B0E" }]}>
-                      {doneToday ? "Done" : "Mark"}
+                      {isKn ? (doneToday ? "ಮುಗಿದಿದೆ" : "ಗುರುತಿಸಿ") : doneToday ? "Done" : "Mark"}
                     </Text>
                   </Pressable>
                 </View>

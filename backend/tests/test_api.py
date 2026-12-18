@@ -1,10 +1,12 @@
 from pathlib import Path
+import base64
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
 from app.database import configure_engine, get_session_factory, init_db
 from app.main import app
 from app.models import SeniorProfile
+from app.routers import companion as companion_router
 from app.services import agent as agent_module
 from app.services.safety import evaluate_safety_signals
 
@@ -209,3 +211,95 @@ def test_safety_and_langgraph_workflow(tmp_path: Path, monkeypatch):
         assert result["story_candidate"]["title"] == "Jasmine in the Morning"
     finally:
         db.close()
+
+
+def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_voice_kn.db'}")
+    setup_test_db(tmp_path)
+
+    async def fake_tts(text: str, language: str = "en") -> bytes:
+        return f"MP3:{language}:{text[:16]}".encode("utf-8")
+
+    monkeypatch.setattr(companion_router, "synthesize_speech_bytes", fake_tts)
+    monkeypatch.setattr(
+        agent_module,
+        "generate_structured_json",
+        lambda system_prompt, user_prompt: {
+            "reply": "ನಮಸ್ಕಾರ ಅಪ್ಪ, ಇಂದು ಹೇಗಿದ್ದೀರಿ? ಒಂದು ಚಿಕ್ಕ ತಮಾಷೆ ಕೇಳುತ್ತೀರಾ?",
+            "orb_expression": "laugh",
+            "is_joke": True,
+            "memory_fact_to_save": None,
+            "memory_category": "personal",
+            "story_candidate": None,
+        },
+    )
+
+    with TestClient(app) as client:
+        senior_res = client.post(
+            "/api/profiles/seniors",
+            json={
+                "full_name": "Anand Murthy",
+                "preferred_name": "ಅಪ್ಪ",
+                "preferred_language": "kn",
+                "response_length": "balanced",
+            },
+        )
+        assert senior_res.status_code == 201
+        senior_id = senior_res.json()["id"]
+
+        # Check-in response should be localized to Kannada
+        checkin_res = client.post(
+            "/api/wellbeing/checkin",
+            json={
+                "senior_id": senior_id,
+                "mood": "Great",
+                "sleep_hours": 7.5,
+                "sleep_quality": "Restful",
+            },
+        )
+        assert checkin_res.status_code == 201
+        assert "ಧನ್ಯವಾದಗಳು" in checkin_res.json()["milo_response"]
+
+        # Single-trip voice converse turn in Kannada
+        monkeypatch.setattr(
+            companion_router,
+            "transcribe_audio_bytes",
+            lambda raw, filename="voice.m4a", language=None: {
+                "text": "ಹೇ ಮೈಲೋ ನನಗೊಂದು ತಮಾಷೆ ಹೇಳು",
+                "detected_language": "kn",
+            },
+        )
+        converse_res = client.post(
+            "/api/companion/voice/converse",
+            files={"audio": ("voice.m4a", b"fake-audio-bytes", "audio/m4a")},
+            data={"senior_id": senior_id, "language": "kn", "screen_context": "chat"},
+        )
+        assert converse_res.status_code == 200
+        body = converse_res.json()
+        assert body["is_sleep"] is False
+        assert body["is_joke"] is True
+        assert body["orb_expression"] == "laugh"
+        assert "ನಮಸ್ಕಾರ" in body["reply"]
+        assert body["audio_base64"]
+        decoded = base64.b64decode(body["audio_base64"]).decode("utf-8")
+        assert decoded.startswith("MP3:kn:")
+
+        # Sleep phrase returns immediate sleep confirmation audio
+        monkeypatch.setattr(
+            companion_router,
+            "transcribe_audio_bytes",
+            lambda raw, filename="voice.m4a", language=None: {
+                "text": "ಮೈಲೋ ಸಾಕು",
+                "detected_language": "kn",
+            },
+        )
+        sleep_res = client.post(
+            "/api/companion/voice/converse",
+            files={"audio": ("voice.m4a", b"fake-audio-bytes", "audio/m4a")},
+            data={"senior_id": senior_id, "language": "kn", "screen_context": "chat"},
+        )
+        assert sleep_res.status_code == 200
+        s_body = sleep_res.json()
+        assert s_body["is_sleep"] is True
+        assert "ವಿಶ್ರಾಂತಿ" in s_body["reply"]
+        assert s_body["audio_base64"]

@@ -4,7 +4,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import ConversationTurn, SeniorProfile, WellbeingSnapshot
+from app.models import ConversationTurn, SeniorProfile, WellbeingSnapshot, new_uuid
 from app.services.llm import generate_structured_json
 from app.services.memory import retrieve_relevant_memories, save_semantic_memory
 from app.services.safety import (
@@ -113,12 +113,19 @@ def run_milo_agent(
             "warm_detailed": "Give thoughtful, warm, unhurried replies (3-5 sentences).",
         }.get(state.get("response_length", "balanced"), "Keep replies natural (2-4 sentences).")
 
+        lang_instruction = (
+            "CRITICAL LANGUAGE RULE: Reply strictly in natural, warm spoken Kannada script (ಕನ್ನಡ ಲಿಪಿಯಲ್ಲಿ). "
+            "Do NOT reply in English unless the user explicitly asks you to translate or speak in English.\n\n"
+            if state["language"] == "kn"
+            else "Reply in natural, warm spoken English.\n\n"
+        )
         system_prompt = (
             "You are MILO, a warm, witty, emotionally aware AI companion robot for senior citizens. "
             "Speak in natural, friendly spoken sentences suitable for reading aloud (no markdown formatting, "
             "asterisks, or bullet lists). Keep conversation flowing naturally like talking to a close family friend, "
-            "and include a gentle follow-up question when natural. Never sound like a generic customer-support chatbot.\n\n"
-            "PERSONALITY & SPECIAL BEHAVIORS:\n"
+            "and include a gentle follow-up question when natural. Never sound like a generic customer-support chatbot.\n"
+            + lang_instruction
+            + "PERSONALITY & SPECIAL BEHAVIORS:\n"
             "- If the user tells a joke, pun, or something playful, laugh warmly right away (e.g., 'Haha, I love that!'), "
             "react specifically to the punchline, and set orb_expression='laugh' and is_joke=true.\n"
             "- If request_joke is true or the user asks for a joke, tell an original, clever, wholesome robot or everyday-life joke "
@@ -158,7 +165,11 @@ def run_milo_agent(
 
         reply = str(result.get("reply") or "").strip()
         if not reply:
-            reply = "I'm right here with you. Tell me more whenever you'd like!"
+            reply = (
+                "ನಾನು ನಿಮ್ಮ ಜೊತೆಗೇ ಇದ್ದೇನೆ. ದಯವಿಟ್ಟು ಇನ್ನಷ್ಟು ಹೇಳಿ!"
+                if state["language"] == "kn"
+                else "I'm right here with you. Tell me more whenever you'd like!"
+            )
 
         orb_exp = str(result.get("orb_expression") or "calm")
         if orb_exp not in ("calm", "laugh", "listen", "think", "care", "hop"):
@@ -189,7 +200,10 @@ def run_milo_agent(
         }
 
     def memory_persist_node(state: MiloAgentState) -> MiloAgentState:
+        user_id = new_uuid()
+        assistant_id = new_uuid()
         user_turn = ConversationTurn(
+            id=user_id,
             senior_id=state["senior_id"],
             role="user",
             content=state["user_message"],
@@ -202,6 +216,7 @@ def run_milo_agent(
         db.add(user_turn)
 
         assistant_turn = ConversationTurn(
+            id=assistant_id,
             senior_id=state["senior_id"],
             role="assistant",
             content=state["reply"],
@@ -213,8 +228,6 @@ def run_milo_agent(
         )
         db.add(assistant_turn)
         db.commit()
-        db.refresh(user_turn)
-        db.refresh(assistant_turn)
 
         if (
             not defer_semantic_save
@@ -230,8 +243,8 @@ def run_milo_agent(
             )
 
         return {
-            "user_turn_id": user_turn.id,
-            "assistant_turn_id": assistant_turn.id,
+            "user_turn_id": user_id,
+            "assistant_turn_id": assistant_id,
         }
 
     graph = StateGraph(MiloAgentState)

@@ -25,7 +25,13 @@ import {
   type OrbExpression,
   type SeniorProfile,
 } from "../lib/api";
-import { speakWithElevenLabs, stopMiloSpeech } from "../lib/audio";
+import {
+  playBase64Audio,
+  playOrFetchCachedSpeech,
+  preCacheSpeech,
+  speakWithElevenLabs,
+  stopMiloSpeech,
+} from "../lib/audio";
 import {
   isSleepCommand,
   isWhisperSilenceHallucination,
@@ -227,6 +233,12 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   }, [refreshProfile]);
 
   useEffect(() => {
+    if (!senior) return;
+    const ack = wakeAckPhrase(language, senior.preferred_name);
+    void preCacheSpeech(`wake_${language}`, ack, language);
+  }, [language, senior]);
+
+  useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
       const active = state === "active";
       appActiveRef.current = active;
@@ -301,9 +313,13 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const speakCurrentSpeech = useCallback(
-    async (overrideText?: string, silentOnMissingKey = false) => {
-      const target = (overrideText || orbSpeechRef.current).trim();
+  const runManagedPlayback = useCallback(
+    async (
+      speechText: string,
+      playTask: () => Promise<void>,
+      silentOnMissingKey = false
+    ) => {
+      const target = speechText.trim();
       if (!target) return;
 
       const seq = ++speechSeqRef.current;
@@ -318,7 +334,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       await stopRecorderSafely(true);
 
       try {
-        await speakWithElevenLabs(target, languageRef.current);
+        await playTask();
       } catch (err) {
         if (seq !== speechSeqRef.current) return;
         const msg = err instanceof Error ? err.message : "Voice playback unavailable.";
@@ -331,7 +347,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         }
       } finally {
         if (seq === speechSeqRef.current) {
-          await sleep(260);
+          await sleep(220);
           speakingRef.current = false;
           setVoiceSpeaking(false);
           setOrbExpression((prev) => (prev === "care" ? "care" : "calm"));
@@ -349,6 +365,48 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     [stopRecorderSafely]
   );
 
+  const speakCurrentSpeech = useCallback(
+    async (overrideText?: string, silentOnMissingKey = false) => {
+      const target = (overrideText || orbSpeechRef.current).trim();
+      await runManagedPlayback(
+        target,
+        () => speakWithElevenLabs(target, languageRef.current),
+        silentOnMissingKey
+      );
+    },
+    [runManagedPlayback]
+  );
+
+  const speakBase64Reply = useCallback(
+    async (speechText: string, base64Audio: string | null) => {
+      await runManagedPlayback(
+        speechText,
+        () =>
+          base64Audio
+            ? playBase64Audio(base64Audio)
+            : speakWithElevenLabs(speechText, languageRef.current),
+        true
+      );
+    },
+    [runManagedPlayback]
+  );
+
+  const speakCachedWakeGreeting = useCallback(
+    async (speechText: string) => {
+      await runManagedPlayback(
+        speechText,
+        () =>
+          playOrFetchCachedSpeech(
+            `wake_${languageRef.current}`,
+            speechText,
+            languageRef.current
+          ),
+        true
+      );
+    },
+    [runManagedPlayback]
+  );
+
   const sendChatTurn = useCallback(
     async (textToSend: string, isJokeReq = false) => {
       const clean = textToSend.trim();
@@ -361,7 +419,9 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       if (!activeSenior) {
         setOrbState(
           "care",
-          "I couldn't connect to the backend yet. Please check that the server is running and reload."
+          languageRef.current === "kn"
+            ? "ಬ್ಯಾಕ್‌ಎಂಡ್ ಸರ್ವರ್‌ಗೆ ಸಂಪರ್ಕಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಸರ್ವರ್ ಪರಿಶೀಲಿಸಿ."
+            : "I couldn't connect to the backend yet. Please check that the server is running and reload."
         );
         return;
       }
@@ -388,7 +448,13 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
 
       setOrbState(
         "think",
-        isJokeReq ? "Cooking up a fresh robot joke for you..." : "Thinking carefully...",
+        languageRef.current === "kn"
+          ? isJokeReq
+            ? "ನಿಮಗಾಗಿ ಹೊಸ ತಮಾಷೆಯನ್ನು ಸಿದ್ಧಪಡಿಸುತ್ತಿದ್ದೇನೆ..."
+            : "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ..."
+          : isJokeReq
+          ? "Cooking up a fresh robot joke for you..."
+          : "Thinking...",
         false
       );
 
@@ -406,7 +472,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         if (res.safety_triggered && res.support_resource) {
           setSafetyResource(res.support_resource);
         }
-        await loadChatHistory(activeSenior.id);
+        void loadChatHistory(activeSenior.id);
         // Set speaking lock BEFORE clearing processing lock so VAD never restarts prematurely
         speakingRef.current = true;
         processingRef.current = false;
@@ -428,7 +494,11 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   );
 
   const askMiloJoke = useCallback(async () => {
-    await sendChatTurn("Tell me a short, clean, cheerful robot joke!", true);
+    const prompt =
+      languageRef.current === "kn"
+        ? "ಒಂದು ಚಿಕ್ಕ, ಖುಷಿಕೊಡುವ ರೋಬೋಟ್ ತಮಾಷೆ ಹೇಳಿ!"
+        : "Tell me a short, clean, cheerful robot joke!";
+    await sendChatTurn(prompt, true);
   }, [sendChatTurn]);
 
   const walkToScreen = useCallback(
@@ -517,7 +587,12 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       setMicLevel(0);
       await stopMiloSpeech();
       await stopRecorderSafely(true);
-      setOrbState("calm", 'Hands-free listening paused. Tap "Hey Milo" anytime to turn it back on.');
+      setOrbState(
+        "calm",
+        languageRef.current === "kn"
+          ? 'ಹ್ಯಾಂಡ್ಸ್-ಫ್ರೀ ಆಲಿಸುವಿಕೆ ವಿರಾಮದಲ್ಲಿದೆ. ಬೇಕಾದಾಗ "ಹೇ ಮಿಲೋ" ಒತ್ತಿ.'
+          : 'Hands-free listening paused. Tap "Hey Milo" anytime to turn it back on.'
+      );
       return;
     }
 
@@ -528,7 +603,13 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     setWakeWordEnabled(true);
     wakeEnabledRef.current = true;
     setVoiceMode("standby");
-    setOrbState("listen", 'Listening for "Hey Milo" — just call my name anytime!', true);
+    setOrbState(
+      "listen",
+      languageRef.current === "kn"
+        ? '"ಹೇ ಮಿಲೋ" ಎಂದು ಕರೆಯಲು ಕಾಯುತ್ತಿದ್ದೇನೆ!'
+        : 'Listening for "Hey Milo" — just call my name anytime!',
+      true
+    );
     setLoopTick((n) => n + 1);
   }, [ensureMicPermission, setOrbState, setVoiceMode, stopRecorderSafely]);
 
@@ -550,14 +631,20 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       if (options?.greet) {
         const ack = wakeAckPhrase(languageRef.current, seniorRef.current?.preferred_name);
         setOrbState("hop", ack, true);
-        await speakCurrentSpeech(ack, true);
+        await speakCachedWakeGreeting(ack);
       } else {
-        setOrbState("listen", "I'm listening — speak naturally and pause when done.", false);
+        setOrbState(
+          "listen",
+          languageRef.current === "kn"
+            ? "ನಾನು ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದ್ದೇನೆ — ಸಹಜವಾಗಿ ಮಾತನಾಡಿ."
+            : "I'm listening — speak naturally and pause when done.",
+          false
+        );
         setConversationPhase("listening");
         setLoopTick((n) => n + 1);
       }
     },
-    [ensureMicPermission, router, setOrbState, setVoiceMode, speakCurrentSpeech]
+    [ensureMicPermission, router, setOrbState, setVoiceMode, speakCachedWakeGreeting]
   );
 
   const stopActiveVoice = useCallback(
@@ -580,7 +667,11 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       setOrbState(
         "calm",
         nextMode === "standby"
-          ? 'On standby — just say "Hey Milo" whenever you want to talk.'
+          ? languageRef.current === "kn"
+            ? 'ಸ್ಟ್ಯಾಂಡ್‌ಬೈನಲ್ಲಿದ್ದೇನೆ — ಬೇಕಾದಾಗ "ಹೇ ಮಿಲೋ" ಎನ್ನಿ.'
+            : 'On standby — just say "Hey Milo" whenever you want to talk.'
+          : languageRef.current === "kn"
+          ? "ಧ್ವನಿ ವಿರಾಮದಲ್ಲಿದೆ — ಮಾತನಾಡಲು ಮೈಕ್ ಒತ್ತಿ."
           : "Voice paused — tap Mic anytime to talk."
       );
       if (nextMode === "standby") {
@@ -618,7 +709,13 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       voiceModeRef.current === "standby"
     ) {
       setVoiceMode("conversation");
-      setOrbState("listen", "I'm listening — speak naturally and pause when done.", false);
+      setOrbState(
+        "listen",
+        languageRef.current === "kn"
+          ? "ನಾನು ಕೇಳಿಸಿಕೊಳ್ಳುತ್ತಿದ್ದೇನೆ — ಸಹಜವಾಗಿ ಮಾತನಾಡಿ."
+          : "I'm listening — speak naturally and pause when done.",
+        false
+      );
       setConversationPhase("listening");
       setLoopTick((n) => n + 1);
     }
@@ -754,23 +851,23 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         } else if (mode === "standby") {
           if (
             speechActive &&
-            (now - lastSpeechAt >= 750 || st.durationMillis >= 8000)
+            (now - lastSpeechAt >= 550 || st.durationMillis >= 5500)
           ) {
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 3600) {
+          } else if (!speechActive && st.durationMillis >= 2600) {
             action = "recycle";
           }
         } else {
           // Active human-like conversation mode
           if (
             speechActive &&
-            (now - lastSpeechAt >= 850 || st.durationMillis >= 10000)
+            (now - lastSpeechAt >= 650 || st.durationMillis >= 9500)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 28 && st.durationMillis >= 4000) {
+          } else if (noMeterPolls >= 24 && st.durationMillis >= 3500) {
             // Fallback for Android devices where hardware metering is unavailable
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 10000) {
+          } else if (!speechActive && st.durationMillis >= 8500) {
             action = "recycle";
           }
         }
@@ -792,7 +889,9 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
                 setVoiceMode("standby");
                 setOrbState(
                   "calm",
-                  'I stepped back to standby — say "Hey Milo" anytime to keep talking!'
+                  languageRef.current === "kn"
+                    ? 'ನಾನು ಸ್ಟ್ಯಾಂಡ್‌ಬೈಗೆ ಮರಳಿದ್ದೇನೆ — ಮತ್ತೆ ಮಾತನಾಡಲು "ಹೇ ಮಿಲೋ" ಎನ್ನಿ.'
+                    : 'I stepped back to standby — say "Hey Milo" anytime to keep talking!'
                 );
                 return;
               }
@@ -807,37 +906,32 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
-          let transcript = "";
-          try {
-            if (mode === "conversation") {
-              setConversationPhase("processing");
-            }
-            const stt = await miloApi.transcribeAudio(uri, languageRef.current);
-            transcript = (stt.text || "").trim();
-          } catch {
-            transcript = "";
-          } finally {
-            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
-          }
-
-          if (!loopRunning || gen !== loopGenRef.current) return;
-
-          if (isWhisperSilenceHallucination(transcript)) {
-            if (mode === "conversation") {
-              setConversationPhase("listening");
-            }
-            setLoopTick((n) => n + 1);
-            return;
-          }
-
           if (mode === "standby") {
+            let transcript = "";
+            try {
+              // Auto-detect language in standby so both "Hey Milo" (EN) and "ಹೇ ಮೈಲೋ" (KN) wake cleanly
+              const stt = await miloApi.transcribeAudio(uri, undefined);
+              transcript = (stt.text || "").trim();
+            } catch {
+              transcript = "";
+            } finally {
+              void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            }
+
+            if (!loopRunning || gen !== loopGenRef.current) return;
+
+            if (isWhisperSilenceHallucination(transcript)) {
+              setLoopTick((n) => n + 1);
+              return;
+            }
+
             const wake = parseWakeWord(transcript);
             if (!wake.matched) {
               setLoopTick((n) => n + 1);
               return;
             }
 
-            // WAKE TRIGGERED! Jump Milo active & jump into Talk Studio
+            // WAKE TRIGGERED! Speak user's name immediately from pre-cached audio & jump into Talk
             idleConvoWindowsRef.current = 0;
             setVoiceMode("conversation");
             if (currentScreenRef.current !== "chat") {
@@ -852,22 +946,108 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
                 seniorRef.current?.preferred_name
               );
               setOrbState("hop", ack, true);
-              await speakCurrentSpeech(ack, true);
+              await speakCachedWakeGreeting(ack);
             }
             return;
           }
 
-          // Active conversation turn
-          idleConvoWindowsRef.current = 0;
-          if (isSleepCommand(transcript)) {
-            const bye = sleepAckPhrase(languageRef.current, seniorRef.current?.preferred_name);
-            setVoiceMode(wakeEnabledRef.current ? "standby" : "off");
-            setOrbState("calm", bye, false);
-            await speakCurrentSpeech(bye, true);
+          // Active human-like conversation: single round-trip (STT -> LLM -> TTS base64)
+          const activeSenior = seniorRef.current;
+          if (!activeSenior) {
+            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            setLoopTick((n) => n + 1);
             return;
           }
 
-          await sendChatTurn(transcript, false);
+          processingRef.current = true;
+          setSendingChat(true);
+          setConversationPhase("processing");
+          setOrbState(
+            "think",
+            languageRef.current === "kn" ? "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ..." : "Thinking...",
+            false
+          );
+
+          try {
+            const res = await miloApi.converseVoice(uri, {
+              senior_id: activeSenior.id,
+              language: languageRef.current,
+              screen_context: currentScreenRef.current,
+            });
+            if (!loopRunning || gen !== loopGenRef.current) return;
+
+            const cleanTranscript = (res.transcript || "").trim();
+            if (!cleanTranscript || isWhisperSilenceHallucination(cleanTranscript)) {
+              processingRef.current = false;
+              setSendingChat(false);
+              setConversationPhase("listening");
+              setLoopTick((n) => n + 1);
+              return;
+            }
+
+            idleConvoWindowsRef.current = 0;
+            if (res.is_sleep || isSleepCommand(cleanTranscript)) {
+              const bye =
+                res.reply ||
+                sleepAckPhrase(languageRef.current, seniorRef.current?.preferred_name);
+              setVoiceMode(wakeEnabledRef.current ? "standby" : "off");
+              setOrbState("calm", bye, false);
+              speakingRef.current = true;
+              processingRef.current = false;
+              setSendingChat(false);
+              await speakBase64Reply(bye, res.audio_base64);
+              return;
+            }
+
+            const nowIso = new Date().toISOString();
+            setConversationTurns((prev) => [
+              ...prev,
+              {
+                id: `voice-u-${Date.now()}`,
+                role: "user",
+                content: cleanTranscript,
+                language: languageRef.current,
+                screen_context: currentScreenRef.current,
+                orb_expression: "listen",
+                is_joke: false,
+                safety_flagged: res.safety_triggered,
+                created_at: nowIso,
+              },
+              {
+                id: res.turn_id || `voice-a-${Date.now()}`,
+                role: "assistant",
+                content: res.reply,
+                language: languageRef.current,
+                screen_context: currentScreenRef.current,
+                orb_expression: res.orb_expression || "calm",
+                is_joke: res.is_joke,
+                safety_flagged: res.safety_triggered,
+                created_at: nowIso,
+              },
+            ]);
+            setOrbState(res.orb_expression || "calm", res.reply, res.is_joke);
+            setStoryCandidate(res.story_candidate);
+            if (res.safety_triggered && res.support_resource) {
+              setSafetyResource(res.support_resource);
+            }
+            void loadChatHistory(activeSenior.id);
+
+            speakingRef.current = true;
+            processingRef.current = false;
+            setSendingChat(false);
+            await speakBase64Reply(res.reply, res.audio_base64);
+          } catch (err) {
+            if (!loopRunning || gen !== loopGenRef.current) return;
+            const msg =
+              err instanceof Error ? err.message : "Could not reach MILO AI backend.";
+            setOrbState("care", msg);
+            processingRef.current = false;
+            setSendingChat(false);
+            setConversationPhase("listening");
+            setLoopTick((n) => n + 1);
+          } finally {
+            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          }
         })();
       }, 140);
     };
@@ -886,35 +1066,46 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     senior,
     appActive,
     micPermissionGranted,
+    loadChatHistory,
     recorder,
     router,
     sendChatTurn,
     setOrbState,
     setVoiceMode,
-    speakCurrentSpeech,
+    speakBase64Reply,
+    speakCachedWakeGreeting,
     stopRecorderSafely,
   ]);
 
   const triggerSOS = useCallback(async () => {
     const activeSenior = seniorRef.current;
     if (!activeSenior) return;
+    const isKn = languageRef.current === "kn";
     try {
       const res = await miloApi.triggerSOS(activeSenior.id);
       setOrbState(
         "care",
-        `SOS alert sent to your family! Support: ${res.support_resource}`,
+        isKn
+          ? `ನಿಮ್ಮ ಕುಟುಂಬಕ್ಕೆ ಎಸ್‌ಒಎಸ್ ಎಚ್ಚರಿಕೆ ಕಳುಹಿಸಲಾಗಿದೆ! ಸಹಾಯವಾಣಿ: ${res.support_resource}`
+          : `SOS alert sent to your family! Support: ${res.support_resource}`,
         true
       );
       Alert.alert(
-        "Emergency SOS Sent",
-        `Caregivers have been alerted.\n\nSupport Resource:\n${res.support_resource}`
+        isKn ? "ತುರ್ತು ಎಸ್‌ಒಎಸ್ ಕಳುಹಿಸಲಾಗಿದೆ" : "Emergency SOS Sent",
+        isKn
+          ? `ಕುಟುಂಬದವರಿಗೆ ತಿಳಿಸಲಾಗಿದೆ.\n\nಸಹಾಯವಾಣಿ:\n${res.support_resource}`
+          : `Caregivers have been alerted.\n\nSupport Resource:\n${res.support_resource}`
       );
     } catch (err) {
       Alert.alert(
-        "Emergency Helpline",
-        `Could not reach backend (${
-          err instanceof Error ? err.message : "offline"
-        }).\n\nPlease call 112 (Emergency) or 14416 (Tele-MANAS India).`
+        isKn ? "ತುರ್ತು ಸಹಾಯವಾಣಿ" : "Emergency Helpline",
+        isKn
+          ? `ಸರ್ವರ್ ಸಂಪರ್ಕಿಸಲಾಗಲಿಲ್ಲ (${
+              err instanceof Error ? err.message : "offline"
+            }).\n\nದಯವಿಟ್ಟು 112 (ತುರ್ತು) ಅಥವಾ 14416 (ಟೆಲಿ-ಮನಸ್) ಕರೆ ಮಾಡಿ.`
+          : `Could not reach backend (${
+              err instanceof Error ? err.message : "offline"
+            }).\n\nPlease call 112 (Emergency) or 14416 (Tele-MANAS India).`
       );
     }
   }, [setOrbState]);

@@ -152,6 +152,12 @@ export interface ChatResponse {
   turn_id: string;
 }
 
+export interface VoiceConverseResponse extends ChatResponse {
+  transcript: string;
+  is_sleep: boolean;
+  audio_base64: string | null;
+}
+
 export interface ConversationTurn {
   id: string;
   role: "user" | "assistant";
@@ -366,6 +372,50 @@ export const miloApi = {
       throw new Error(err?.detail || `Speech recognition failed (${res.status})`);
     }
     return res.json() as Promise<{ text: string; detected_language: string }>;
+  },
+
+  converseVoice: async (
+    uri: string,
+    params: {
+      senior_id: string;
+      language?: "en" | "kn";
+      screen_context?: string;
+    }
+  ) => {
+    const base = await getApiBaseUrl();
+    const formData = new FormData();
+    formData.append("audio", {
+      uri,
+      name: "voice.m4a",
+      type: "audio/m4a",
+    } as unknown as Blob);
+    formData.append("senior_id", params.senior_id);
+    if (params.language) {
+      formData.append("language", params.language);
+    }
+    if (params.screen_context) {
+      formData.append("screen_context", params.screen_context);
+    }
+    const res = await fetchWithTimeout(
+      `${base}/api/companion/voice/converse`,
+      {
+        method: "POST",
+        body: formData,
+      },
+      base,
+      28000
+    );
+    if (!res.ok) {
+      let msg = `Voice conversation failed (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.detail) msg = String(err.detail);
+      } catch {
+        // Ignore non-JSON error body
+      }
+      throw new Error(msg);
+    }
+    return res.json() as Promise<VoiceConverseResponse>;
   },
 
   submitCheckin: (payload: {

@@ -33,21 +33,48 @@ def submit_daily_checkin(payload: CheckinCreate, db: Session = Depends(get_db)):
         notes=payload.notes,
     )
 
+    is_kn = (senior.preferred_language or "en") == "kn"
+    mood_kn = {
+        "Great": "ತುಂಬಾ ಚೆನ್ನಾಗಿ",
+        "Good": "ಚೆನ್ನಾಗಿ",
+        "Okay": "ಪರವಾಗಿಲ್ಲ",
+        "Not well": "ಸರಿ ಇಲ್ಲ",
+        "Need support": "ಬೆಂಬಲ ಬೇಕು",
+    }.get(payload.mood, payload.mood)
+
     if payload.mood in ("Great", "Good"):
-        milo_msg = (
-            f"Thank you for checking in, {senior.preferred_name}! "
-            f"Glad to hear you're feeling {payload.mood.lower()} after {payload.sleep_hours}h of sleep."
-        )
+        if is_kn:
+            milo_msg = (
+                f"ಧನ್ಯವಾದಗಳು {senior.preferred_name}! ನೀವು {payload.sleep_hours} ಗಂಟೆ ನಿದ್ದೆ ಮಾಡಿ "
+                f"{mood_kn} ಇದ್ದೀರಿ ಎಂದು ಕೇಳಿ ತುಂಬಾ ಖುಷಿಯಾಯಿತು."
+            )
+        else:
+            milo_msg = (
+                f"Thank you for checking in, {senior.preferred_name}! "
+                f"Glad to hear you're feeling {payload.mood.lower()} after {payload.sleep_hours}h of sleep."
+            )
         expr = "laugh"
     elif payload.mood == "Okay":
-        milo_msg = (
-            f"Logged your check-in, {senior.preferred_name}. An okay day is welcome here—want to play a gentle puzzle or hear a joke?"
-        )
+        if is_kn:
+            milo_msg = (
+                f"ನಿಮ್ಮ ಚೆಕ್-ಇನ್ ದಾಖಲಾಗಿದೆ {senior.preferred_name}. "
+                f"ಮನಸ್ಸಿಗೆ ಖುಷಿ ತರಲು ಒಂದು ಸಣ್ಣ ಒಗಟು ಅಥವಾ ತಮಾಷೆ ಹೇಳಲೇ?"
+            )
+        else:
+            milo_msg = (
+                f"Logged your check-in, {senior.preferred_name}. An okay day is welcome here—want to play a gentle puzzle or hear a joke?"
+            )
         expr = "calm"
     else:
-        milo_msg = (
-            f"I'm glad you told me, {senior.preferred_name}. Take things gently today—I'm right here, and Tele-MANAS 14416 is always available if you want extra support."
-        )
+        if is_kn:
+            milo_msg = (
+                f"ನೀವು ನನಗೆ ತಿಳಿಸಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದಗಳು {senior.preferred_name}. "
+                f"ಇಂದು ವಿಶ್ರಾಂತಿ ತೆಗೆದುಕೊಳ್ಳಿ—ನಾನು ನಿಮ್ಮ ಜೊತೆಗಿದ್ದೇನೆ. ಹೆಚ್ಚುವರಿ ಸಹಾಯಕ್ಕೆ ಟೆಲಿ-ಮನಸ್ 14416 ಯಾವಾಗಲೂ ಲಭ್ಯವಿದೆ."
+            )
+        else:
+            milo_msg = (
+                f"I'm glad you told me, {senior.preferred_name}. Take things gently today—I'm right here, and Tele-MANAS 14416 is always available if you want extra support."
+            )
         expr = "care"
 
     return CheckinResultOut(

@@ -1,5 +1,7 @@
+import asyncio
 import io
 import logging
+from weakref import WeakKeyDictionary
 import edge_tts
 import httpx
 
@@ -7,15 +9,17 @@ from app.config import get_settings
 from app.services.llm import ServiceNotConfiguredError, get_groq_client
 
 logger = logging.getLogger(__name__)
-_tts_http_client: httpx.AsyncClient | None = None
+_tts_clients_by_loop: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
 
 
 def _get_tts_http_client() -> httpx.AsyncClient:
-    """Reuse persistent HTTP/2+TLS connection pool for low-latency ElevenLabs calls."""
-    global _tts_http_client
-    if _tts_http_client is None or _tts_http_client.is_closed:
-        _tts_http_client = httpx.AsyncClient(timeout=20.0)
-    return _tts_http_client
+    """Reuse a persistent HTTP/2+TLS client bound cleanly to the active event loop."""
+    loop = asyncio.get_running_loop()
+    client = _tts_clients_by_loop.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=20.0)
+        _tts_clients_by_loop[loop] = client
+    return client
 
 
 def transcribe_audio_bytes(
@@ -73,8 +77,10 @@ async def synthesize_speech_bytes(text: str, language: str = "en") -> bytes:
     if api_key:
         if language == "kn":
             voice_id = settings.elevenlabs_kannada_voice_id.strip() or "GZ06CDMlnfEWHVD8qkrc"
+            model_id = settings.elevenlabs_kannada_model_id.strip() or "eleven_v3"
         else:
             voice_id = settings.elevenlabs_voice_id.strip() or "qXpMhyvQqiRxWQs4qSSB"
+            model_id = settings.elevenlabs_model_id.strip() or "eleven_flash_v2_5"
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
         headers = {
             "xi-api-key": api_key,
@@ -83,7 +89,7 @@ async def synthesize_speech_bytes(text: str, language: str = "en") -> bytes:
         }
         payload = {
             "text": text,
-            "model_id": settings.elevenlabs_model_id,
+            "model_id": model_id,
             "voice_settings": {
                 "stability": 0.48,
                 "similarity_boost": 0.78,

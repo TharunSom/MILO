@@ -60,13 +60,21 @@ def retrieve_relevant_memories(
     query: str,
     limit: int = 5,
 ) -> list[SemanticMemory]:
-    """Retrieve top relevant semantic memories via pgvector cosine distance (or SQLite fallback)."""
-    # Skip expensive external embedding lookup when the senior has no semantic memories yet.
-    has_any = db.execute(
-        select(SemanticMemory.id).where(SemanticMemory.senior_id == senior_id).limit(1)
-    ).first()
-    if has_any is None:
+    """Retrieve top relevant semantic memories via pgvector cosine distance (or fast SQL when <= limit)."""
+    recent_memories = list(
+        db.execute(
+            select(SemanticMemory)
+            .where(SemanticMemory.senior_id == senior_id)
+            .order_by(SemanticMemory.importance.desc(), SemanticMemory.created_at.desc())
+            .limit(limit + 1)
+        )
+        .scalars()
+        .all()
+    )
+    if not recent_memories:
         return []
+    if len(recent_memories) <= limit:
+        return recent_memories
 
     query_vec = embed_text(query)
     dialect = db.bind.dialect.name if db.bind is not None else "sqlite"

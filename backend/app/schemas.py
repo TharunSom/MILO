@@ -107,6 +107,21 @@ class ChatResponse(BaseModel):
     turn_id: str
 
 
+class VoiceConverseResponse(BaseModel):
+    transcript: str = ""
+    reply: str = ""
+    orb_expression: OrbExpression = "listen"
+    is_joke: bool = False
+    safety_triggered: bool = False
+    support_resource: str | None = None
+    memory_saved: str | None = None
+    story_candidate: dict | None = None
+    used_memories: list[str] = Field(default_factory=list)
+    turn_id: str = ""
+    is_sleep: bool = False
+    audio_base64: str | None = None
+
+
 class WalkthroughResponse(BaseModel):
     screen: str
     guidance: str

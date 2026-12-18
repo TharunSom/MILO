@@ -89,7 +89,7 @@ export function isSleepCommand(rawText: string): boolean {
   return (
     /\b(?:bye\s+milo|goodbye\s+milo|go\s+to\s+sleep|stop\s+listening|pause\s+milo|that's\s+all|thats\s+all|good\s+night\s+milo)\b/i.test(
       lower
-    ) || /(?:ಸಾಕು\s*ಮಿಲೋ|ಬೈ\s*ಮಿಲೋ|ನಿಲ್ಲಿಸು)/u.test(rawText)
+    ) || /(?:ಸಾಕು\s*(?:ಮಿಲೋ|ಮೈಲೋ)|(?:ಮಿಲೋ|ಮೈಲೋ)\s*ಸಾಕು|ಬೈ\s*(?:ಮಿಲೋ|ಮೈಲೋ)|ನಿಲ್ಲಿಸು|ಶುಭ\s*ರಾತ್ರಿ)/u.test(rawText)
   );
 }
 
@@ -97,13 +97,9 @@ export function isSleepCommand(rawText: string): boolean {
 export function wakeAckPhrase(language: "en" | "kn", preferredName?: string | null): string {
   const name = preferredName?.trim();
   if (language === "kn") {
-    return name
-      ? `ಹೌದು ${name}, ಹೇಳಿ! ನಾನು ಕೇಳುತ್ತಿದ್ದೇನೆ.`
-      : "ಹೌದು, ಹೇಳಿ! ನಾನು ಕೇಳುತ್ತಿದ್ದೇನೆ.";
+    return name ? `ಹೌದು ${name}, ಹೇಳಿ!` : "ಹೌದು, ಹೇಳಿ!";
   }
-  return name
-    ? `Yes ${name}, I'm right here! What would you like to talk about?`
-    : "I'm right here! What would you like to talk about?";
+  return name ? `Yes, ${name}! How can I help?` : "Yes! How can I help?";
 }
 
 /** Sleep confirmation phrase when returning from active conversation to standby. */

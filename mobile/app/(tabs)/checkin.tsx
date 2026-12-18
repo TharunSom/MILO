@@ -61,7 +61,20 @@ function HistoryPreviewCurve() {
 }
 
 export default function CheckinScreen() {
-  const { senior, setOrbState } = useMilo();
+  const { senior, language, setOrbState } = useMilo();
+  const isKn = language === "kn";
+  const moodLabel = (m: MoodOption) =>
+    isKn
+      ? {
+          Great: "ತುಂಬಾ ಚೆನ್ನಾಗಿ",
+          Good: "ಚೆನ್ನಾಗಿ",
+          Okay: "ಪರವಾಗಿಲ್ಲ",
+          "Not well": "ಸರಿ ಇಲ್ಲ",
+          "Need support": "ಬೆಂಬಲ ಬೇಕು",
+        }[m]
+      : m;
+  const qualLabel = (q: "Restful" | "Fair" | "Restless") =>
+    isKn ? { Restful: "ಶಾಂತ", Fair: "ಸಾಧಾರಣ", Restless: "ಅಶಾಂತ" }[q] : q;
   const [step, setStep] = useState<1 | 2>(1);
   const [mood, setMood] = useState<MoodOption>("Great");
   const [sleepHours, setSleepHours] = useState(7.5);
@@ -142,12 +155,22 @@ export default function CheckinScreen() {
           <MiloOrb expression={step === 1 ? "laugh" : "calm"} size={74} />
           <View style={styles.dialogueBox}>
             <Text style={styles.dialogueHeading}>
-              {step === 1 ? "Let's check in." : "Almost done."}
+              {isKn
+                ? step === 1
+                  ? "ಇಂದಿನ ಚೆಕ್-ಇನ್ ಮಾಡೋಣ."
+                  : "ಇನ್ನೇನು ಮುಗಿಯಿತು."
+                : step === 1
+                  ? "Let's check in."
+                  : "Almost done."}
             </Text>
             <Text style={styles.dialogueSub}>
-              {step === 1
-                ? `How are you feeling today, ${senior?.preferred_name || "Friend"}?`
-                : "How restful was your sleep last night?"}
+              {isKn
+                ? step === 1
+                  ? `${senior?.preferred_name || "ಸ್ನೇಹಿತರೆ"}, ಇಂದು ನಿಮಗೆ ಹೇಗೆ ಅನಿಸುತ್ತಿದೆ?`
+                  : "ಕಳೆದ ರಾತ್ರಿ ನಿಮ್ಮ ನಿದ್ದೆ ಹೇಗಿತ್ತು?"
+                : step === 1
+                  ? `How are you feeling today, ${senior?.preferred_name || "Friend"}?`
+                  : "How restful was your sleep last night?"}
             </Text>
           </View>
         </View>
@@ -174,7 +197,7 @@ export default function CheckinScreen() {
                     )}
                     <MoodGlyph mood={item.mood} size={40} />
                     <Text style={[styles.moodLabel, active && styles.moodLabelActive]}>
-                      {item.mood}
+                      {moodLabel(item.mood)}
                     </Text>
                   </Pressable>
                 );
@@ -201,7 +224,7 @@ export default function CheckinScreen() {
                     )}
                     <MoodGlyph mood={item.mood} size={40} />
                     <Text style={[styles.moodLabel, active && styles.moodLabelActive]}>
-                      {item.mood}
+                      {moodLabel(item.mood)}
                     </Text>
                   </Pressable>
                 );
@@ -209,14 +232,16 @@ export default function CheckinScreen() {
             </View>
 
             <Pressable onPress={() => setStep(2)} style={styles.primaryPill}>
-              <Text style={styles.primaryPillText}>Next</Text>
+              <Text style={styles.primaryPillText}>{isKn ? "ಮುಂದೆ" : "Next"}</Text>
               <ArrowRight size={18} color="#070B0E" />
             </Pressable>
           </View>
         ) : (
           <View style={styles.stepPanel}>
             <View style={styles.sleepCard}>
-              <Text style={styles.sectionLabel}>SLEEP DURATION</Text>
+              <Text style={styles.sectionLabel}>
+                {isKn ? "ನಿದ್ದೆಯ ಅವಧಿ" : "SLEEP DURATION"}
+              </Text>
               <View style={styles.stepperRow}>
                 <Pressable
                   onPress={() => setSleepHours((h) => Math.max(2, Number((h - 0.5).toFixed(1))))}
@@ -226,7 +251,7 @@ export default function CheckinScreen() {
                 </Pressable>
                 <View style={{ alignItems: "center" }}>
                   <Text style={styles.hoursNum}>{sleepHours}</Text>
-                  <Text style={styles.hoursUnit}>hours</Text>
+                  <Text style={styles.hoursUnit}>{isKn ? "ಗಂಟೆಗಳು" : "hours"}</Text>
                 </View>
                 <Pressable
                   onPress={() => setSleepHours((h) => Math.min(13, Number((h + 0.5).toFixed(1))))}
@@ -236,7 +261,9 @@ export default function CheckinScreen() {
                 </Pressable>
               </View>
 
-              <Text style={[styles.sectionLabel, { marginTop: 4 }]}>SLEEP QUALITY</Text>
+              <Text style={[styles.sectionLabel, { marginTop: 4 }]}>
+                {isKn ? "ನಿದ್ದೆಯ ಗುಣಮಟ್ಟ" : "SLEEP QUALITY"}
+              </Text>
               <View style={styles.qualRow}>
                 {SLEEP_QUALITY.map((q) => {
                   const active = sleepQuality === q;
@@ -246,7 +273,9 @@ export default function CheckinScreen() {
                       onPress={() => setSleepQuality(q)}
                       style={[styles.qualPill, active && styles.qualPillActive]}
                     >
-                      <Text style={[styles.qualText, active && { color: "#070B0E" }]}>{q}</Text>
+                      <Text style={[styles.qualText, active && { color: "#070B0E" }]}>
+                        {qualLabel(q)}
+                      </Text>
                     </Pressable>
                   );
                 })}
@@ -255,7 +284,7 @@ export default function CheckinScreen() {
               <TextInput
                 value={notes}
                 onChangeText={setNotes}
-                placeholder="Optional note about your morning..."
+                placeholder={isKn ? "ನಿಮ್ಮ ಬೆಳಗಿನ ಬಗ್ಗೆ ಟಿಪ್ಪಣಿ (ಐಚ್ಛಿಕ)..." : "Optional note about your morning..."}
                 placeholderTextColor={MILO_COLORS.inkMuted}
                 style={styles.noteInput}
               />
@@ -264,7 +293,7 @@ export default function CheckinScreen() {
             <View style={styles.actionRow}>
               <Pressable onPress={() => setStep(1)} style={styles.backPill}>
                 <ChevronLeft size={18} color={MILO_COLORS.ink} />
-                <Text style={styles.backPillText}>Back</Text>
+                <Text style={styles.backPillText}>{isKn ? "ಹಿಂದೆ" : "Back"}</Text>
               </Pressable>
               <Pressable
                 onPress={() => void submitCheckin()}
@@ -272,7 +301,13 @@ export default function CheckinScreen() {
                 style={[styles.primaryPill, { flex: 1 }]}
               >
                 <Text style={styles.primaryPillText}>
-                  {submitting ? "Saving..." : "Save Check-in"}
+                  {submitting
+                    ? isKn
+                      ? "ಉಳಿಸಲಾಗುತ್ತಿದೆ..."
+                      : "Saving..."
+                    : isKn
+                      ? "ಚೆಕ್-ಇನ್ ಉಳಿಸಿ"
+                      : "Save Check-in"}
                 </Text>
               </Pressable>
             </View>
@@ -287,7 +322,9 @@ export default function CheckinScreen() {
               size={68}
             />
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={styles.insightTitle}>Wellbeing Index · {latestSnapshot.level}</Text>
+              <Text style={styles.insightTitle}>
+                {isKn ? "ಕ್ಷೇಮ ಸೂಚ್ಯಂಕ" : "Wellbeing Index"} · {latestSnapshot.level}
+              </Text>
               <Text style={styles.insightBody}>{latestSnapshot.explanation}</Text>
               <Text style={styles.disclaimer}>{latestSnapshot.disclaimer}</Text>
             </View>
@@ -301,10 +338,14 @@ export default function CheckinScreen() {
               <View style={{ flex: 1, gap: 4 }}>
                 <View style={styles.chartHeader}>
                   <TrendingUp size={16} color={MILO_COLORS.tealGlow} />
-                  <Text style={styles.chartTitle}>Check-in History</Text>
+                  <Text style={styles.chartTitle}>
+                    {isKn ? "ಚೆಕ್-ಇನ್ ಇತಿಹಾಸ" : "Check-in History"}
+                  </Text>
                 </View>
                 <Text style={styles.emptyChart}>
-                  Your mood chart appears automatically after your first check-in.
+                  {isKn
+                    ? "ನಿಮ್ಮ ಮೊದಲ ಚೆಕ್-ಇನ್ ನಂತರ ಮನಸ್ಥಿತಿ ಗ್ರಾಫ್ ಇಲ್ಲಿ ಕಾಣಿಸುತ್ತದೆ."
+                    : "Your mood chart appears automatically after your first check-in."}
                 </Text>
               </View>
               <HistoryPreviewCurve />
@@ -313,7 +354,9 @@ export default function CheckinScreen() {
             <>
               <View style={styles.chartHeader}>
                 <TrendingUp size={16} color={MILO_COLORS.tealGlow} />
-                <Text style={styles.chartTitle}>Check-in History</Text>
+                <Text style={styles.chartTitle}>
+                  {isKn ? "ಚೆಕ್-ಇನ್ ಇತಿಹಾಸ" : "Check-in History"}
+                </Text>
               </View>
               <View style={{ paddingTop: 10 }}>
                 <BarChart
