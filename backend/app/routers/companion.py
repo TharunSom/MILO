@@ -51,19 +51,29 @@ class TTSRequest(BaseModel):
     language: str = "en"
 
 
-def _persist_semantic_memory_bg(senior_id: str, summary: str, category: str) -> None:
+def _persist_voice_turn_and_memory_bg(
+    turn_records: list[dict],
+    senior_id: str,
+    summary: str | None,
+    category: str,
+) -> None:
     factory = get_session_factory()
     if factory is None:
         return
     bg_db = factory()
     try:
-        save_semantic_memory(
-            db=bg_db,
-            senior_id=senior_id,
-            summary=summary,
-            category=category,
-            importance=4,
-        )
+        for rec in turn_records:
+            bg_db.add(ConversationTurn(**rec))
+        if turn_records:
+            bg_db.commit()
+        if summary:
+            save_semantic_memory(
+                db=bg_db,
+                senior_id=senior_id,
+                summary=summary,
+                category=category,
+                importance=4,
+            )
     except Exception:
         bg_db.rollback()
     finally:
@@ -97,7 +107,8 @@ def chat_with_milo(
     saved_category = str(result.pop("memory_category", "personal") or "personal")
     if result.get("memory_saved") and not result.get("safety_triggered"):
         background_tasks.add_task(
-            _persist_semantic_memory_bg,
+            _persist_voice_turn_and_memory_bg,
+            [],
             senior.id,
             result["memory_saved"],
             saved_category,
@@ -197,7 +208,7 @@ def get_screen_walkthrough(
         )
         scripts = {
             "home": (f"Hi {name}! I walked right in with you. Tap Talk to Milo, tell me a joke, or check your day.{rem_note}", "hop"),
-            "chat": (f"I'm right here listening, {name}! Share anything on your mind, or tap Tell Joke for a robot laugh.", "listen"),
+            "chat": (f"I'm right here listening, {name}! Ask me anything, check the weather, or tap Joke for a laugh.", "listen"),
             "checkin": (f"Hopped over to Check-in, {name}! Let's gently log how you feel and how you slept last night.", "hop"),
             "memories": (f"Welcome to Memory Lane, {name}. Only the stories you approve are shared with family.", "calm"),
             "puzzles": (f"Mind warm-up time, {name}! Pick any puzzle—I'll cheer you on and crack jokes while we play!", "laugh"),
@@ -322,16 +333,24 @@ async def _execute_voice_converse_turn(
             screen_context=screen_context,
             request_joke=is_joke_req,
             defer_semantic_save=True,
+            defer_turn_save=True,
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
     saved_category = str(result.pop("memory_category", "personal") or "personal")
-    if result.get("memory_saved") and not result.get("safety_triggered"):
+    pending_turns = list(result.pop("pending_turn_records", []) or [])
+    mem_to_save = (
+        result["memory_saved"]
+        if result.get("memory_saved") and not result.get("safety_triggered")
+        else None
+    )
+    if pending_turns or mem_to_save:
         background_tasks.add_task(
-            _persist_semantic_memory_bg,
+            _persist_voice_turn_and_memory_bg,
+            pending_turns,
             senior.id,
-            result["memory_saved"],
+            mem_to_save,
             saved_category,
         )
 

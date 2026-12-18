@@ -39,7 +39,7 @@ def get_groq_client() -> Groq | None:
     return _GROQ_CLIENT_CACHE[1]
 
 
-_GROQ_CHAT_MODELS = ("openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b")
+_GROQ_CHAT_MODELS = ("qwen/qwen3.8-27b", "openai/gpt-oss-120b", "openai/gpt-oss-20b")
 _MODEL_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
@@ -132,9 +132,14 @@ def _call_groq(
     temperature: float,
     json_mode: bool,
 ) -> str:
-    """Invoke sub-second Groq chat models with cooldown tracking."""
+    """Invoke sub-second Groq chat models with cooldown tracking and Kannada model affinity."""
+    model_order = (
+        ("openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b")
+        if "ಕನ್ನಡ" in system_prompt
+        else _GROQ_CHAT_MODELS
+    )
     last_exc: Exception | None = None
-    for model_name in _GROQ_CHAT_MODELS:
+    for model_name in model_order:
         if not _is_model_ready(model_name):
             continue
         try:

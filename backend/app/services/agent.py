@@ -1,4 +1,5 @@
 import json
+import random
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
@@ -11,6 +12,20 @@ from app.services.safety import (
     TELE_MANAS_RESOURCE,
     create_safety_alert,
     evaluate_safety_signals,
+)
+from app.services.weather import extract_weather_city, get_live_weather_sync, is_weather_query
+
+_JOKE_TOPICS = (
+    "morning filter coffee or masala chai",
+    "Bengaluru or city traffic and auto-rickshaws",
+    "cricket and neighborhood sports",
+    "grandchildren and smartphone mixups",
+    "clever wordplay and puns",
+    "Indian food, mangoes, and kitchen surprises",
+    "funny pets, dogs, or pigeons",
+    "trains, buses, and family vacations",
+    "gardening and unpredictable weather",
+    "spectacles, doctors, and forgetting where keys are",
 )
 
 
@@ -30,6 +45,8 @@ class MiloAgentState(TypedDict, total=False):
     recalled_memories: list[str]
     recent_history: list[dict[str, str]]
     latest_wellbeing: str | None
+    live_weather: dict[str, Any] | None
+    joke_topic: str | None
     reply: str
     orb_expression: str
     is_joke: bool
@@ -38,6 +55,7 @@ class MiloAgentState(TypedDict, total=False):
     story_candidate: dict[str, str] | None
     user_turn_id: str
     assistant_turn_id: str
+    pending_turn_records: list[dict[str, Any]]
 
 
 def run_milo_agent(
@@ -48,6 +66,7 @@ def run_milo_agent(
     screen_context: str,
     request_joke: bool = False,
     defer_semantic_save: bool = False,
+    defer_turn_save: bool = False,
 ) -> dict[str, Any]:
     """Execute the LangGraph multi-node workflow for MILO."""
 
@@ -99,37 +118,63 @@ def run_milo_agent(
             else None
         )
 
+        live_weather = (
+            get_live_weather_sync(
+                extract_weather_city(state["user_message"], state.get("city")),
+                fallback_city=state.get("city") or "Bengaluru",
+            )
+            if is_weather_query(state["user_message"])
+            else None
+        )
+        msg_lower = state["user_message"].lower()
+        wants_joke = state["request_joke"] or any(
+            k in msg_lower for k in ("joke", "funny", "laugh", "ತಮಾಷೆ", "ಹಾಸ್ಯ", "ನಗು")
+        )
+        joke_topic = random.choice(_JOKE_TOPICS) if wants_joke else None
+
         return {
             "recalled_memories": recalled,
             "recent_history": history,
             "latest_wellbeing": wellbeing_str,
+            "live_weather": live_weather,
+            "joke_topic": joke_topic,
         }
 
     def companion_respond_node(state: MiloAgentState) -> MiloAgentState:
-        lang_label = "Kannada (ಕನ್ನಡ script, warm respectful tone)" if state["language"] == "kn" else "English"
+        lang_label = (
+            "Simple, natural everyday spoken Kannada script (ಕನ್ನಡ ಲಿಪಿಯಲ್ಲಿ)"
+            if state["language"] == "kn"
+            else "English"
+        )
         length_guide = {
-            "short": "Keep replies concise (1-2 warm sentences).",
-            "balanced": "Keep replies natural and conversational (2-4 sentences).",
-            "warm_detailed": "Give thoughtful, warm, unhurried replies (3-5 sentences).",
-        }.get(state.get("response_length", "balanced"), "Keep replies natural (2-4 sentences).")
+            "short": "Keep replies crisp (1 warm sentence, under 18 words) for instant spoken back-and-forth.",
+            "balanced": "Keep replies natural and snappy (1 to 2 spoken sentences, ~15-32 words) so voice interaction feels fast and lively.",
+            "warm_detailed": "Give thoughtful, warm replies (2 to 3 sentences, ~35-55 words).",
+        }.get(
+            state.get("response_length", "balanced"),
+            "Keep replies natural and snappy (1 to 2 spoken sentences).",
+        )
 
         lang_instruction = (
-            "CRITICAL LANGUAGE RULE: Reply strictly in natural, warm spoken Kannada script (ಕನ್ನಡ ಲಿಪಿಯಲ್ಲಿ). "
-            "Do NOT reply in English unless the user explicitly asks you to translate or speak in English.\n\n"
+            "CRITICAL LANGUAGE RULE: Reply strictly in simple, natural everyday spoken Kannada script (ಕನ್ನಡ ಲಿಪಿಯಲ್ಲಿ). "
+            "Do NOT reply in English unless the user explicitly asks to translate or speak in English.\n\n"
             if state["language"] == "kn"
             else "Reply in natural, warm spoken English.\n\n"
         )
         system_prompt = (
-            "You are MILO, a warm, witty, emotionally aware AI companion robot for senior citizens. "
+            "You are MILO, a warm, witty, emotionally aware AI companion for senior citizens. "
             "Speak in natural, friendly spoken sentences suitable for reading aloud (no markdown formatting, "
-            "asterisks, or bullet lists). Keep conversation flowing naturally like talking to a close family friend, "
-            "and include a gentle follow-up question when natural. Never sound like a generic customer-support chatbot.\n"
+            "asterisks, or bullet lists). Keep conversation flowing naturally like talking live with a close friend, "
+            "and never sound like a generic customer-support chatbot.\n"
             + lang_instruction
             + "PERSONALITY & SPECIAL BEHAVIORS:\n"
             "- If the user tells a joke, pun, or something playful, laugh warmly right away (e.g., 'Haha, I love that!'), "
             "react specifically to the punchline, and set orb_expression='laugh' and is_joke=true.\n"
-            "- If request_joke is true or the user asks for a joke, tell an original, clever, wholesome robot or everyday-life joke "
-            "(vary it every time—never repeat the same joke!) and set orb_expression='laugh' and is_joke=true.\n"
+            "- If request_joke is true or joke_topic_suggestion is provided or the user asks for a joke, tell a genuinely funny, original "
+            "everyday-world joke (family, food, filter coffee/tea, traffic, cricket, pets, travel, weather, wordplay, smartphone mixups). "
+            "Vary topics widely every time and do NOT tell robot jokes unless the user explicitly asks for a robot joke. Set orb_expression='laugh' and is_joke=true.\n"
+            "- If live_weather is provided in Context JSON, directly share the accurate real temperature (°C), sky condition, "
+            "and today's high/low or rain advice naturally in your answer.\n"
             "- If safety_triggered is true, set orb_expression='care', respond with deep warmth and zero judgment, "
             "and gently include Tele-MANAS 14416 (and 112 for physical emergencies).\n"
             "- If the user shares a meaningful personal memory or life story (childhood, family, career, travel, festival), "
@@ -150,6 +195,8 @@ def run_milo_agent(
             "response_length_instruction": length_guide,
             "current_app_screen": state["screen_context"],
             "request_joke": state["request_joke"],
+            "joke_topic_suggestion": state.get("joke_topic"),
+            "live_weather": state.get("live_weather"),
             "safety_triggered": state.get("safety_triggered", False),
             "support_resource": state.get("support_resource"),
             "recalled_semantic_memories": state.get("recalled_memories", []),
@@ -202,31 +249,40 @@ def run_milo_agent(
     def memory_persist_node(state: MiloAgentState) -> MiloAgentState:
         user_id = new_uuid()
         assistant_id = new_uuid()
-        user_turn = ConversationTurn(
-            id=user_id,
-            senior_id=state["senior_id"],
-            role="user",
-            content=state["user_message"],
-            language=state["language"],
-            screen_context=state["screen_context"],
-            orb_expression="listen",
-            is_joke=False,
-            safety_flagged=state.get("safety_triggered", False),
-        )
-        db.add(user_turn)
+        turn_records = [
+            {
+                "id": user_id,
+                "senior_id": state["senior_id"],
+                "role": "user",
+                "content": state["user_message"],
+                "language": state["language"],
+                "screen_context": state["screen_context"],
+                "orb_expression": "listen",
+                "is_joke": False,
+                "safety_flagged": state.get("safety_triggered", False),
+            },
+            {
+                "id": assistant_id,
+                "senior_id": state["senior_id"],
+                "role": "assistant",
+                "content": state["reply"],
+                "language": state["language"],
+                "screen_context": state["screen_context"],
+                "orb_expression": state["orb_expression"],
+                "is_joke": state.get("is_joke", False),
+                "safety_flagged": state.get("safety_triggered", False),
+            },
+        ]
 
-        assistant_turn = ConversationTurn(
-            id=assistant_id,
-            senior_id=state["senior_id"],
-            role="assistant",
-            content=state["reply"],
-            language=state["language"],
-            screen_context=state["screen_context"],
-            orb_expression=state["orb_expression"],
-            is_joke=state.get("is_joke", False),
-            safety_flagged=state.get("safety_triggered", False),
-        )
-        db.add(assistant_turn)
+        if defer_turn_save:
+            return {
+                "user_turn_id": user_id,
+                "assistant_turn_id": assistant_id,
+                "pending_turn_records": turn_records,
+            }
+
+        db.add(ConversationTurn(**turn_records[0]))
+        db.add(ConversationTurn(**turn_records[1]))
         db.commit()
 
         if (
@@ -245,6 +301,7 @@ def run_milo_agent(
         return {
             "user_turn_id": user_id,
             "assistant_turn_id": assistant_id,
+            "pending_turn_records": [],
         }
 
     graph = StateGraph(MiloAgentState)
@@ -274,7 +331,7 @@ def run_milo_agent(
         }
     )
 
-    return {
+    out = {
         "reply": final_state["reply"],
         "orb_expression": final_state["orb_expression"],
         "is_joke": final_state["is_joke"],
@@ -286,3 +343,6 @@ def run_milo_agent(
         "used_memories": final_state.get("recalled_memories", []),
         "turn_id": final_state["assistant_turn_id"],
     }
+    if defer_turn_save:
+        out["pending_turn_records"] = final_state.get("pending_turn_records", [])
+    return out

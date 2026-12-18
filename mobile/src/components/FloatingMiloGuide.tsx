@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { ChevronDown, ChevronUp, Mic, Smile, Volume2 } from "lucide-react-native";
 import { useMilo } from "../context/MiloContext";
@@ -19,6 +19,12 @@ export function FloatingMiloGuide() {
     currentScreen,
   } = useMilo();
   const [expanded, setExpanded] = useState(true);
+
+  useEffect(() => {
+    if (voiceMode === "conversation" || voiceSpeaking) {
+      setExpanded(true);
+    }
+  }, [voiceMode, voiceSpeaking]);
 
   if (currentScreen === "chat") {
     return null;
@@ -56,11 +62,20 @@ export function FloatingMiloGuide() {
 
   const onToggleWake = () => {
     if (voiceMode === "conversation") {
-      void stopActiveVoice();
+      void stopActiveVoice(true);
     } else {
       void toggleWakeWord();
     }
   };
+
+  const micPillLabel =
+    voiceMode === "conversation"
+      ? isKn
+        ? "ನೇರ · ನಿಲ್ಲಿ"
+        : "Live · Pause"
+      : isKn
+        ? "ಹೇ ಮಿಲೋ"
+        : "Hey Milo";
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -81,7 +96,7 @@ export function FloatingMiloGuide() {
               >
                 <Mic size={11} color={wakeActive ? "#070B0E" : MILO_COLORS.tealGlow} />
                 <Text style={[styles.actionText, wakeActive && { color: "#070B0E" }]}>
-                  {isKn ? "ಹೇ ಮಿಲೋ" : "Hey Milo"}
+                  {micPillLabel}
                 </Text>
               </Pressable>
               <Pressable

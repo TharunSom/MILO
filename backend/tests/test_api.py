@@ -9,6 +9,7 @@ from app.models import SeniorProfile
 from app.routers import companion as companion_router
 from app.services import agent as agent_module
 from app.services.safety import evaluate_safety_signals
+from app.services.weather import extract_weather_city, is_weather_query
 
 
 def setup_test_db(tmp_path: Path):
@@ -333,3 +334,67 @@ def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
         )
         assert conv_json.status_code == 200
         assert conv_json.json()["audio_base64"]
+
+
+def test_weather_detection_and_injection(tmp_path: Path, monkeypatch):
+    assert is_weather_query("What's the weather in Mysuru today?") is True
+    assert is_weather_query("ಬೆಂಗಳೂರಿನಲ್ಲಿ ಹವಾಮಾನ ಹೇಗಿದೆ?") is True
+    assert is_weather_query("Tell me a joke") is False
+    assert extract_weather_city("How is the weather in Mysuru today?", "Bengaluru") == "Mysuru"
+    assert extract_weather_city("What is the weather in Bengaluru right now?", "Bengaluru") == "Bengaluru"
+    assert extract_weather_city("ಬೆಂಗಳೂರಿನಲ್ಲಿ ಮಳೆ ಬರುತ್ತಿದೆಯೇ?", "Bengaluru") == "Bengaluru"
+
+    captured_prompts: list[str] = []
+    monkeypatch.setattr(
+        agent_module,
+        "get_live_weather_sync",
+        lambda city, *args, **kwargs: {
+            "city": f"{city}, India",
+            "temperature_c": 22.5,
+            "condition": "Partly cloudy",
+        },
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "generate_structured_json",
+        lambda system_prompt, user_prompt: (
+            captured_prompts.append(user_prompt),
+            {
+                "reply": "It is 22.5 degrees and partly cloudy in Mysuru today!",
+                "orb_expression": "calm",
+                "is_joke": False,
+                "memory_fact_to_save": None,
+                "memory_category": "personal",
+                "story_candidate": None,
+            },
+        )[1],
+    )
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_weather.db'}")
+    setup_test_db(tmp_path)
+    factory = get_session_factory()
+    assert factory is not None
+    db = factory()
+    try:
+        senior = SeniorProfile(
+            full_name="Sita Devi",
+            preferred_name="Amma",
+            preferred_language="en",
+            response_length="balanced",
+            city="Bengaluru",
+        )
+        db.add(senior)
+        db.commit()
+        db.refresh(senior)
+        res = agent_module.run_milo_agent(
+            db=db,
+            senior=senior,
+            user_message="How is the weather in Mysuru today?",
+            language="en",
+            screen_context="home",
+            defer_turn_save=True,
+        )
+        assert "22.5" in res["reply"]
+        assert "Mysuru, India" in captured_prompts[0]
+        assert len(res["pending_turn_records"]) == 2
+    finally:
+        db.close()

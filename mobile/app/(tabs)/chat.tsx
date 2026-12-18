@@ -221,8 +221,8 @@ export default function TalkStudioScreen() {
                 onPress={() =>
                   void sendMessage(
                     isKn
-                      ? "ಒಂದು ಚಿಕ್ಕ, ಖುಷಿಕೊಡುವ ರೋಬೋಟ್ ತಮಾಷೆ ಹೇಳಿ!"
-                      : "Tell me a short cheerful robot joke!",
+                      ? "ದೈನಂದಿನ ಜೀವನ, ಕಾಫಿ, ಆಹಾರ ಅಥವಾ ಕುಟುಂಬದ ಬಗ್ಗೆ ಒಂದು ಚಿಕ್ಕ ತಮಾಷೆ ಹೇಳಿ!"
+                      : "Tell me a short, genuinely funny joke about everyday life, food, coffee, or travel!",
                     true
                   )
                 }

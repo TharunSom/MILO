@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { BookOpen, CheckCircle2, ChevronLeft, Headphones, Play, Plus, Trash2 } from "lucide-react-native";
 import { MiloOrb } from "../src/components/MiloOrb";
+import { FloatingMiloGuide } from "../src/components/FloatingMiloGuide";
 import { useMilo } from "../src/context/MiloContext";
 import { miloApi, type ReminderItem } from "../src/lib/api";
 import { MILO_COLORS } from "../src/theme/tokens";
@@ -198,6 +199,9 @@ export default function RelaxAndRemindersScreen() {
             ))}
           </View>
         </ScrollView>
+        <View style={styles.floatingWrap} pointerEvents="box-none">
+          <FloatingMiloGuide />
+        </View>
       </SafeAreaView>
     </LinearGradient>
   );
@@ -222,7 +226,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   headerTitle: { fontSize: 17, fontWeight: "700", color: MILO_COLORS.ink },
-  content: { paddingHorizontal: 18, gap: 10, paddingBottom: 40 },
+  content: { paddingHorizontal: 18, gap: 10, paddingBottom: 150 },
+  floatingWrap: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 6,
+  },
   groupLabel: {
     fontSize: 11,
     fontWeight: "700",

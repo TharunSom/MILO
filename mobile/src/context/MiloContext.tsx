@@ -461,10 +461,10 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         "think",
         languageRef.current === "kn"
           ? autoJoke
-            ? "ನಿಮಗಾಗಿ ಹೊಸ ತಮಾಷೆಯನ್ನು ಸಿದ್ಧಪಡಿಸುತ್ತಿದ್ದೇನೆ..."
+            ? "ನಿಮಗಾಗಿ ಒಂದು ಹೊಸ ತಮಾಷೆ ತರುತ್ತಿದ್ದೇನೆ..."
             : "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ..."
           : autoJoke
-          ? "Cooking up a fresh robot joke for you..."
+          ? "Finding a fun joke for you..."
           : "Thinking...",
         false
       );
@@ -507,8 +507,8 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   const askMiloJoke = useCallback(async () => {
     const prompt =
       languageRef.current === "kn"
-        ? "ಒಂದು ಚಿಕ್ಕ, ಖುಷಿಕೊಡುವ ರೋಬೋಟ್ ತಮಾಷೆ ಹೇಳಿ!"
-        : "Tell me a short, clean, cheerful robot joke!";
+        ? "ದೈನಂದಿನ ಜೀವನ, ಆಹಾರ, ಕಾಫಿ, ಪ್ರಯಾಣ ಅಥವಾ ಕುಟುಂಬದ ಬಗ್ಗೆ ಒಂದು ಹೊಸ ನಗುವಿನ ತಮಾಷೆ ಹೇಳಿ!"
+        : "Tell me a short, genuinely funny joke about everyday life, food, coffee, family, or travel!";
     await sendChatTurn(prompt, true);
   }, [sendChatTurn]);
 
@@ -733,24 +733,8 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   }, [loadChatHistory, setOrbState, setVoiceMode]);
 
   const handleChatBlur = useCallback(() => {
-    if (
-      voiceModeRef.current === "conversation" &&
-      !speakingRef.current &&
-      !processingRef.current
-    ) {
-      loopGenRef.current += 1;
-      void stopRecorderSafely(true);
-      setMicLevel(0);
-      if (wakeEnabledRef.current && micPermissionRef.current) {
-        setVoiceMode("standby");
-        setConversationPhase("wake_listening");
-        setLoopTick((n) => n + 1);
-      } else {
-        setVoiceMode("off");
-        setConversationPhase("idle");
-      }
-    }
-  }, [setVoiceMode, stopRecorderSafely]);
+    // Keep active voice conversation live when navigating across Home, Check-in, Memories, Games, and You
+  }, []);
 
   // Unified Continuous VAD Capture Loop (Wake Standby & Active Human Conversation)
   useEffect(() => {
@@ -876,11 +860,11 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           // Active human-like conversation mode
           if (
             speechActive &&
-            st.durationMillis >= 450 &&
-            (now - lastSpeechAt >= 650 || st.durationMillis >= 9500)
+            st.durationMillis >= 420 &&
+            (now - lastSpeechAt >= 450 || st.durationMillis >= 9500)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 22 && st.durationMillis >= 3200) {
+          } else if (noMeterPolls >= 20 && st.durationMillis >= 3000) {
             // Fallback for Android devices where hardware metering is unavailable
             action = "transcribe";
           } else if (!speechActive && st.durationMillis >= 8500) {
@@ -954,12 +938,9 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
               return;
             }
 
-            // WAKE TRIGGERED! Speak user's name immediately from pre-cached audio & jump into Talk
+            // WAKE TRIGGERED! Stay right on the current screen so MILO talks & listens on every page
             idleConvoWindowsRef.current = 0;
             setVoiceMode("conversation");
-            if (currentScreenRef.current !== "chat") {
-              router.push("/(tabs)/chat");
-            }
 
             if (wake.command.length >= 2 && !isWhisperSilenceHallucination(wake.command)) {
               await sendChatTurn(wake.command, false);
@@ -1072,7 +1053,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
           }
         })();
-      }, 140);
+      }, 110);
     };
 
     void runCycle();

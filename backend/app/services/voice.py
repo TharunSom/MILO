@@ -78,10 +78,12 @@ async def synthesize_speech_bytes(text: str, language: str = "en") -> bytes:
         if language == "kn":
             voice_id = settings.elevenlabs_kannada_voice_id.strip() or "GZ06CDMlnfEWHVD8qkrc"
             model_id = settings.elevenlabs_kannada_model_id.strip() or "eleven_v3"
+            query = "?output_format=mp3_22050_32"
         else:
             voice_id = settings.elevenlabs_voice_id.strip() or "qXpMhyvQqiRxWQs4qSSB"
             model_id = settings.elevenlabs_model_id.strip() or "eleven_flash_v2_5"
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+            query = "?optimize_streaming_latency=4&output_format=mp3_22050_32"
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}{query}"
         headers = {
             "xi-api-key": api_key,
             "Content-Type": "application/json",
