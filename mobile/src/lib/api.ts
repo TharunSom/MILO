@@ -250,18 +250,25 @@ async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 18000):
     base,
     timeoutMs
   );
+  const rawText = await res.text();
   if (!res.ok) {
     let msg = `Server error (${res.status})`;
-    try {
-      const body = await res.json();
-      if (body?.detail) msg = String(body.detail);
-    } catch {
-      const txt = await res.text();
-      if (txt) msg = txt;
+    if (rawText) {
+      try {
+        const body = JSON.parse(rawText);
+        if (body?.detail) {
+          msg = String(body.detail);
+        } else {
+          msg = rawText.slice(0, 180);
+        }
+      } catch {
+        const cleaned = rawText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        msg = cleaned ? `${msg}: ${cleaned.slice(0, 140)}` : msg;
+      }
     }
     throw new Error(msg);
   }
-  return res.json() as Promise<T>;
+  return (rawText ? JSON.parse(rawText) : {}) as T;
 }
 
 export const miloApi = {

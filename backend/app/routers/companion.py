@@ -103,6 +103,9 @@ def chat_with_milo(
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Companion chat failed")
+        raise HTTPException(status_code=502, detail=f"AI companion temporarily unavailable: {exc}") from exc
 
     saved_category = str(result.pop("memory_category", "personal") or "personal")
     if result.get("memory_saved") and not result.get("safety_triggered"):
@@ -341,6 +344,9 @@ async def _execute_voice_converse_turn(
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Companion chat failed")
+        raise HTTPException(status_code=502, detail=f"AI companion temporarily unavailable: {exc}") from exc
 
     saved_category = str(result.pop("memory_category", "personal") or "personal")
     pending_turns = list(result.pop("pending_turn_records", []) or [])

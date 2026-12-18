@@ -61,11 +61,12 @@ def transcribe_audio_bytes(
     file_obj = io.BytesIO(audio_bytes)
     file_obj.name = filename or "voice.m4a"
 
-    prompt_hint = (
-        "ನಮಸ್ಕಾರ, ಹೇ ಮೈಲೋ, ಹೇ ಮಿಲೋ, ತಮಾಷೆ, ಹವಾಮಾನ. Hey Milo."
-        if language == "kn"
-        else "Hey Milo, Hi Milo, what's the weather today, tell me a joke."
-    )
+    if language == "kn":
+        prompt_hint = "ನಮಸ್ಕಾರ, ಹೇ ಮೈಲೋ, ಹೇ ಮಿಲೋ, ತಮಾಷೆ, ಹವಾಮಾನ, ಚೆನ್ನಾಗಿದ್ದೀರಾ."
+    elif language == "en":
+        prompt_hint = "Hey Milo, Hi Milo, what's the weather today, tell me a joke."
+    else:
+        prompt_hint = "Hey Milo, ಹೇ ಮೈಲೋ."
     kwargs: dict = {
         "file": (file_obj.name, audio_bytes),
         "model": settings.groq_stt_model,

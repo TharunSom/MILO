@@ -64,8 +64,14 @@ async function fetchTtsBase64(text: string, language: "en" | "kn"): Promise<stri
   }
 
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.detail || `TTS unavailable (${res.status})`);
+    const raw = await res.text().catch(() => "");
+    let detail = "";
+    try {
+      detail = String(JSON.parse(raw)?.detail || "");
+    } catch {
+      detail = raw.slice(0, 120);
+    }
+    throw new Error(detail || `TTS unavailable (${res.status})`);
   }
 
   const buffer = await res.arrayBuffer();

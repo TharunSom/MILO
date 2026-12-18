@@ -175,7 +175,9 @@ export default function TalkStudioScreen() {
             >
               <ChevronLeft size={20} color={MILO_COLORS.ink} />
             </Pressable>
-            <Text style={styles.topTitle}>{isKn ? "ಮಿಲೋ ಜೊತೆ ಮಾತು" : "Talk with Milo"}</Text>
+            <Text style={styles.topTitle} numberOfLines={1} ellipsizeMode="tail">
+              {isKn ? "ಮಿಲೋ ಮಾತು" : "Talk with Milo"}
+            </Text>
             <View style={styles.topRightRow}>
               <Pressable
                 onPress={() => {
@@ -205,7 +207,7 @@ export default function TalkStudioScreen() {
                 >
                   {voiceMode === "conversation"
                     ? isKn
-                      ? "ನೇರ · ನಿಲ್ಲಿಸಿ"
+                      ? "ನೇರ · ನಿಲ್ಲಿ"
                       : "Live · Pause"
                     : voiceMode === "standby"
                       ? isKn
@@ -435,7 +437,8 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 16,
+    gap: 8,
+    paddingHorizontal: 14,
     paddingTop: 8,
     paddingBottom: 6,
   },
@@ -449,13 +452,13 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  topTitle: { fontSize: 16, fontWeight: "700", color: MILO_COLORS.ink },
-  topRightRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  topTitle: { flex: 1, fontSize: 15, fontWeight: "700", color: MILO_COLORS.ink },
+  topRightRow: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
   wakeChip: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
@@ -471,7 +474,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    paddingHorizontal: 10,
+    paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
