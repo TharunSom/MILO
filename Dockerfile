@@ -3,7 +3,7 @@ FROM node:22-bookworm-slim AS web-builder
 
 WORKDIR /build/mobile
 COPY mobile/package.json mobile/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm install --no-audit --no-fund
 
 COPY mobile/ ./
 RUN npx expo export --platform web --output-dir /build/static_web
