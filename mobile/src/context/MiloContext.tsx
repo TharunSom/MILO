@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert, AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   getRecordingPermissionsAsync,
@@ -20,6 +20,7 @@ import {
   getSavedSeniorId,
   miloApi,
   setSavedSeniorId,
+  showAppAlert,
   type ChatResponse,
   type ConversationTurn,
   type OrbExpression,
@@ -31,7 +32,27 @@ import {
   preCacheSpeech,
   speakWithElevenLabs,
   stopMiloSpeech,
+  unlockBrowserAudio,
 } from "../lib/audio";
+
+function cleanupRecordedUri(uri: string | null | undefined): void {
+  if (!uri) return;
+  if (Platform.OS === "web") {
+    if (
+      uri.startsWith("blob:") &&
+      typeof URL !== "undefined" &&
+      typeof URL.revokeObjectURL === "function"
+    ) {
+      try {
+        URL.revokeObjectURL(uri);
+      } catch {
+        // Ignore blob cleanup errors
+      }
+    }
+    return;
+  }
+  void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+}
 import {
   isSleepCommand,
   isWhisperSilenceHallucination,
@@ -166,12 +187,14 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           }
         }
         const postUrl = recorder.uri || recorder.getStatus().url || beforeUrl;
-        const normalized =
-          postUrl && !postUrl.startsWith("file://") && !postUrl.startsWith("content://")
-            ? `file://${postUrl}`
-            : postUrl;
+        const hasScheme =
+          postUrl &&
+          (postUrl.startsWith("file://") ||
+            postUrl.startsWith("content://") ||
+            postUrl.startsWith("blob:"));
+        const normalized = postUrl && !hasScheme ? `file://${postUrl}` : postUrl;
         if (deleteRecordedFile && normalized) {
-          void FileSystem.deleteAsync(normalized, { idempotent: true }).catch(() => {});
+          cleanupRecordedUri(normalized);
           return null;
         }
         return normalized || null;
@@ -210,6 +233,12 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         } catch {
           // Saved ID may not exist on a fresh database; check existing profiles
         }
+      }
+      // On Web, each new visitor starts on Onboarding instead of inheriting someone else's DB profile
+      if (Platform.OS === "web") {
+        setSenior(null);
+        seniorRef.current = null;
+        return null;
       }
       const list = await miloApi.listSeniors();
       if (list.length > 0) {
@@ -276,14 +305,29 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         wakeEnabledRef.current = wantWake;
       }
 
-      const perm = await getRecordingPermissionsAsync();
-      let granted = perm.granted;
-      if (!granted && wantWake && perm.canAskAgain) {
-        const alreadyPrompted = await AsyncStorage.getItem(MIC_PROMPTED_KEY);
-        if (!alreadyPrompted) {
-          await AsyncStorage.setItem(MIC_PROMPTED_KEY, "true");
-          const req = await requestRecordingPermissionsAsync();
-          granted = req.granted;
+      let granted = false;
+      if (Platform.OS === "web") {
+        // Check silently without triggering an unprompted getUserMedia dialog on initial page load
+        try {
+          if (typeof navigator !== "undefined" && navigator.permissions?.query) {
+            const status = await navigator.permissions.query({
+              name: "microphone" as PermissionName,
+            });
+            granted = status.state === "granted";
+          }
+        } catch {
+          granted = false;
+        }
+      } else {
+        const perm = await getRecordingPermissionsAsync();
+        granted = perm.granted;
+        if (!granted && wantWake && perm.canAskAgain) {
+          const alreadyPrompted = await AsyncStorage.getItem(MIC_PROMPTED_KEY);
+          if (!alreadyPrompted) {
+            await AsyncStorage.setItem(MIC_PROMPTED_KEY, "true");
+            const req = await requestRecordingPermissionsAsync();
+            granted = req.granted;
+          }
         }
       }
       if (cancelled) return;
@@ -349,7 +393,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         const msg = err instanceof Error ? err.message : "Voice playback unavailable.";
         if (!silentOnMissingKey || !msg.includes("ELEVENLABS_API_KEY")) {
           if (voiceModeRef.current === "off") {
-            Alert.alert("Voice Playback", msg);
+            showAppAlert("Voice Playback", msg);
           } else {
             setOrbSpeech(`${target}\n(Voice error: ${msg})`);
           }
@@ -376,6 +420,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
 
   const speakCurrentSpeech = useCallback(
     async (overrideText?: string, silentOnMissingKey = false) => {
+      unlockBrowserAudio();
       const target = (overrideText || orbSpeechRef.current).trim();
       await runManagedPlayback(
         target,
@@ -418,6 +463,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
 
   const sendChatTurn = useCallback(
     async (textToSend: string, isJokeReq = false) => {
+      unlockBrowserAudio();
       const clean = textToSend.trim();
       if (!clean) return;
       const autoJoke =
@@ -558,6 +604,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleLanguage = useCallback(async () => {
+    unlockBrowserAudio();
     const nextLang: "en" | "kn" = languageRef.current === "en" ? "kn" : "en";
     setLanguage(nextLang);
     languageRef.current = nextLang;
@@ -582,17 +629,29 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   }, [setOrbState, speakCurrentSpeech]);
 
   const ensureMicPermission = useCallback(async (): Promise<boolean> => {
+    unlockBrowserAudio();
+    if (
+      Platform.OS === "web" &&
+      typeof window !== "undefined" &&
+      !window.isSecureContext
+    ) {
+      const msg =
+        "Microphone access in browsers requires HTTPS (or localhost). Open the HTTPS link to talk with MILO.";
+      setOrbState("care", msg);
+      showAppAlert("HTTPS Required for Microphone", msg);
+      return false;
+    }
     const perm = await requestRecordingPermissionsAsync();
     setMicPermissionGranted(perm.granted);
     if (!perm.granted) {
-      Alert.alert(
-        "Microphone Permission Needed",
-        'Please allow microphone access so you can say "Hey Milo" and have hands-free voice conversations.'
-      );
+      const msg =
+        'Please allow microphone access in your browser/device settings so you can say "Hey Milo" and talk naturally.';
+      setOrbState("care", msg);
+      showAppAlert("Microphone Permission Needed", msg);
       return false;
     }
     return true;
-  }, []);
+  }, [setOrbState]);
 
   const toggleWakeWord = useCallback(async () => {
     if (wakeEnabledRef.current && voiceModeRef.current !== "off") {
@@ -783,11 +842,13 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       if (!loopRunning || gen !== loopGenRef.current) return;
 
       try {
-        await setAudioModeAsync({
-          allowsRecording: true,
-          playsInSilentMode: true,
-          interruptionMode: "doNotMix",
-        });
+        if (Platform.OS !== "web") {
+          await setAudioModeAsync({
+            allowsRecording: true,
+            playsInSilentMode: true,
+            interruptionMode: "doNotMix",
+          });
+        }
         await recorder.prepareToRecordAsync(MILO_VOICE_RECORDING_OPTIONS);
         if (!loopRunning || gen !== loopGenRef.current) return;
         recorder.record();
@@ -927,7 +988,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
 
           const uri = await stopRecorderSafely(false);
           if (!uri || !loopRunning || gen !== loopGenRef.current) {
-            if (uri) void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            cleanupRecordedUri(uri);
             return;
           }
 
@@ -948,7 +1009,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
                 setOrbSpeech(msg);
               }
             } finally {
-              void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+              cleanupRecordedUri(uri);
             }
 
             if (!loopRunning || gen !== loopGenRef.current) return;
@@ -984,7 +1045,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           // Active human-like conversation: single round-trip (STT -> LLM -> TTS base64)
           const activeSenior = seniorRef.current;
           if (!activeSenior) {
-            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            cleanupRecordedUri(uri);
             setLoopTick((n) => n + 1);
             return;
           }
@@ -1078,7 +1139,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             setConversationPhase("listening");
             setLoopTick((n) => n + 1);
           } finally {
-            void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+            cleanupRecordedUri(uri);
           }
         })();
       }, 110);
@@ -1122,14 +1183,14 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           : `SOS alert sent to your family! Support: ${res.support_resource}`,
         true
       );
-      Alert.alert(
+      showAppAlert(
         isKn ? "ತುರ್ತು ಎಸ್‌ಒಎಸ್ ಕಳುಹಿಸಲಾಗಿದೆ" : "Emergency SOS Sent",
         isKn
           ? `ಕುಟುಂಬದವರಿಗೆ ತಿಳಿಸಲಾಗಿದೆ.\n\nಸಹಾಯವಾಣಿ:\n${res.support_resource}`
           : `Caregivers have been alerted.\n\nSupport Resource:\n${res.support_resource}`
       );
     } catch (err) {
-      Alert.alert(
+      showAppAlert(
         isKn ? "ತುರ್ತು ಸಹಾಯವಾಣಿ" : "Emergency Helpline",
         isKn
           ? `ಸರ್ವರ್ ಸಂಪರ್ಕಿಸಲಾಗಲಿಲ್ಲ (${

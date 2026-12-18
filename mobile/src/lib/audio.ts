@@ -1,28 +1,38 @@
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from "expo-audio";
 import * as FileSystem from "expo-file-system/legacy";
-import { getApiBaseUrl } from "./api";
+import { Platform } from "react-native";
+import { getApiBaseUrl, uint8ToBase64 } from "./api";
 
 let activePlayer: AudioPlayer | null = null;
+let activeWebAudio: HTMLAudioElement | null = null;
 let activePlaybackCleanup: (() => void) | null = null;
+let unlockedAudioCtx: AudioContext | null = null;
+const webSpeechCache = new Map<string, string>();
 
-function uint8ToBase64(bytes: Uint8Array): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  let result = "";
-  let i = 0;
-  while (i < bytes.length) {
-    const b1 = bytes[i++] ?? 0;
-    const has2 = i < bytes.length;
-    const b2 = has2 ? bytes[i++] : 0;
-    const has3 = i < bytes.length;
-    const b3 = has3 ? bytes[i++] : 0;
-
-    const triplet = (b1 << 16) | (b2 << 8) | b3;
-    result += chars[(triplet >> 18) & 63];
-    result += chars[(triplet >> 12) & 63];
-    result += has2 ? chars[(triplet >> 6) & 63] : "=";
-    result += has3 ? chars[triplet & 63] : "=";
+/**
+ * Unlocks Web Audio autoplay permissions during synchronous user tap events (important for iOS Safari).
+ */
+export function unlockBrowserAudio(): void {
+  if (Platform.OS !== "web" || typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!unlockedAudioCtx) {
+      unlockedAudioCtx = new AudioCtx();
+    }
+    if (unlockedAudioCtx.state === "suspended") {
+      void unlockedAudioCtx.resume().catch(() => {});
+    }
+    const buffer = unlockedAudioCtx.createBuffer(1, 1, 22050);
+    const src = unlockedAudioCtx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(unlockedAudioCtx.destination);
+    src.start(0);
+  } catch {
+    // Ignore browser autoplay unlock failures
   }
-  return result;
 }
 
 export async function stopMiloSpeech(): Promise<void> {
@@ -39,6 +49,15 @@ export async function stopMiloSpeech(): Promise<void> {
       // Ignore cleanup errors
     }
     activePlayer = null;
+  }
+  if (activeWebAudio) {
+    try {
+      activeWebAudio.pause();
+      activeWebAudio.src = "";
+    } catch {
+      // Ignore web audio cleanup errors
+    }
+    activeWebAudio = null;
   }
 }
 
@@ -87,10 +106,100 @@ function hashTextKey(input: string): string {
   return (h >>> 0).toString(36);
 }
 
-function cachedSpeechUri(cacheKey: string, text: string, language: "en" | "kn"): string {
+function speechCacheId(cacheKey: string, text: string, language: "en" | "kn"): string {
   const safeKey = cacheKey.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 32);
   const sig = hashTextKey(`${language}:${text.trim()}`);
-  return `${FileSystem.cacheDirectory || ""}milo_cached_${safeKey}_${sig}.mp3`;
+  return `${safeKey}_${sig}`;
+}
+
+function cachedSpeechUri(cacheKey: string, text: string, language: "en" | "kn"): string {
+  return `${FileSystem.cacheDirectory || ""}milo_cached_${speechCacheId(cacheKey, text, language)}.mp3`;
+}
+
+async function playWebBase64Audio(base64Audio: string): Promise<void> {
+  await stopMiloSpeech();
+  if (typeof window === "undefined" || typeof window.Audio === "undefined") {
+    return;
+  }
+
+  const audio = new window.Audio(`data:audio/mpeg;base64,${base64Audio}`);
+  activeWebAudio = audio;
+
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onloadedmetadata = null;
+      if (activeWebAudio === audio) {
+        try {
+          audio.pause();
+          audio.src = "";
+        } catch {
+          // Ignore cleanup errors
+        }
+        activeWebAudio = null;
+      }
+      activePlaybackCleanup = null;
+    };
+
+    activePlaybackCleanup = () => {
+      cleanup();
+      resolve();
+    };
+
+    timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, 24000);
+
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        if (timer) clearTimeout(timer);
+        const safeMs = Math.min(45000, Math.max(2500, Math.ceil((audio.duration + 1.5) * 1000)));
+        timer = setTimeout(() => {
+          cleanup();
+          resolve();
+        }, safeMs);
+      }
+    };
+
+    audio.onended = () => {
+      cleanup();
+      resolve();
+    };
+
+    audio.onerror = () => {
+      cleanup();
+      reject(new Error("Browser audio playback failed."));
+    };
+
+    try {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === "function") {
+        void playPromise.catch((err: unknown) => {
+          cleanup();
+          // Browser blocked autoplay before first tap: resolve gracefully instead of crashing UI
+          if (err instanceof Error && err.name === "NotAllowedError") {
+            resolve();
+            return;
+          }
+          reject(err instanceof Error ? err : new Error("Browser audio playback failed."));
+        });
+      }
+    } catch (err) {
+      cleanup();
+      reject(err instanceof Error ? err : new Error("Browser audio playback failed."));
+    }
+  });
 }
 
 export async function preCacheSpeech(
@@ -100,6 +209,21 @@ export async function preCacheSpeech(
 ): Promise<string | null> {
   const cleaned = text.trim();
   if (!cleaned) return null;
+
+  if (Platform.OS === "web") {
+    const webId = speechCacheId(cacheKey, cleaned, language);
+    if (webSpeechCache.has(webId)) {
+      return webId;
+    }
+    try {
+      const base64Audio = await fetchTtsBase64(cleaned, language);
+      webSpeechCache.set(webId, base64Audio);
+      return webId;
+    } catch {
+      return null;
+    }
+  }
+
   const targetUri = cachedSpeechUri(cacheKey, cleaned, language);
   try {
     const info = await FileSystem.getInfoAsync(targetUri);
@@ -118,12 +242,14 @@ export async function preCacheSpeech(
 
 export async function playAudioUri(outUri: string, deleteAfter = true): Promise<void> {
   await stopMiloSpeech();
-  await setAudioModeAsync({
-    allowsRecording: false,
-    playsInSilentMode: true,
-    shouldRouteThroughEarpiece: false,
-    interruptionMode: "doNotMix",
-  });
+  if (Platform.OS !== "web") {
+    await setAudioModeAsync({
+      allowsRecording: false,
+      playsInSilentMode: true,
+      shouldRouteThroughEarpiece: false,
+      interruptionMode: "doNotMix",
+    });
+  }
 
   const player = createAudioPlayer({ uri: outUri });
   activePlayer = player;
@@ -216,14 +342,22 @@ export async function playAudioUri(outUri: string, deleteAfter = true): Promise<
   });
 }
 
-export async function playBase64Audio(base64Audio: string): Promise<void> {
+async function playTempBase64NativeOrWeb(prefix: string, base64Audio: string): Promise<void> {
   const cleaned = base64Audio.trim();
   if (!cleaned) return;
-  const outUri = `${FileSystem.cacheDirectory || ""}milo_turn_${Date.now()}.mp3`;
+  if (Platform.OS === "web") {
+    await playWebBase64Audio(cleaned);
+    return;
+  }
+  const outUri = `${FileSystem.cacheDirectory || ""}milo_${prefix}_${Date.now()}.mp3`;
   await FileSystem.writeAsStringAsync(outUri, cleaned, {
     encoding: FileSystem.EncodingType.Base64,
   });
   await playAudioUri(outUri, true);
+}
+
+export async function playBase64Audio(base64Audio: string): Promise<void> {
+  await playTempBase64NativeOrWeb("turn", base64Audio);
 }
 
 export async function speakWithElevenLabs(
@@ -233,11 +367,7 @@ export async function speakWithElevenLabs(
   const cleaned = text.trim();
   if (!cleaned) return;
   const base64Audio = await fetchTtsBase64(cleaned, language);
-  const outUri = `${FileSystem.cacheDirectory || ""}milo_tts_${Date.now()}.mp3`;
-  await FileSystem.writeAsStringAsync(outUri, base64Audio, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  await playAudioUri(outUri, true);
+  await playTempBase64NativeOrWeb("tts", base64Audio);
 }
 
 export async function playOrFetchCachedSpeech(
@@ -247,6 +377,18 @@ export async function playOrFetchCachedSpeech(
 ): Promise<void> {
   const cleaned = text.trim();
   if (!cleaned) return;
+
+  if (Platform.OS === "web") {
+    const webId = speechCacheId(cacheKey, cleaned, language);
+    let base64Audio = webSpeechCache.get(webId);
+    if (!base64Audio) {
+      base64Audio = await fetchTtsBase64(cleaned, language);
+      webSpeechCache.set(webId, base64Audio);
+    }
+    await playWebBase64Audio(base64Audio);
+    return;
+  }
+
   const targetUri = cachedSpeechUri(cacheKey, cleaned, language);
   try {
     const info = await FileSystem.getInfoAsync(targetUri);

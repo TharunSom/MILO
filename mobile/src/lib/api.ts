@@ -1,6 +1,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system/legacy";
+import { Alert, Platform } from "react-native";
+
+export function showAppAlert(title: string, message: string): void {
+  if (Platform.OS === "web") {
+    if (typeof window !== "undefined" && typeof window.alert === "function") {
+      window.alert(`${title}\n\n${message}`);
+    }
+    return;
+  }
+  Alert.alert(title, message);
+}
 
 const API_URL_STORAGE_KEY = "milo_api_url";
 const SENIOR_ID_STORAGE_KEY = "milo_senior_id";
@@ -13,13 +24,52 @@ function extractHostFromUri(rawUri?: string | null): string | null {
   return host || null;
 }
 
+export function uint8ToBase64(bytes: Uint8Array): string {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let result = "";
+  let i = 0;
+  while (i < bytes.length) {
+    const b1 = bytes[i++] ?? 0;
+    const has2 = i < bytes.length;
+    const b2 = has2 ? bytes[i++] : 0;
+    const has3 = i < bytes.length;
+    const b3 = has3 ? bytes[i++] : 0;
+
+    const triplet = (b1 << 16) | (b2 << 8) | b3;
+    result += chars[(triplet >> 18) & 63];
+    result += chars[(triplet >> 12) & 63];
+    result += has2 ? chars[(triplet >> 6) & 63] : "=";
+    result += has3 ? chars[triplet & 63] : "=";
+  }
+  return result;
+}
+
+function getWebOriginApiUrl(): string | null {
+  if (Platform.OS !== "web" || typeof window === "undefined" || !window.location?.origin) {
+    return null;
+  }
+  const { origin, port } = window.location;
+  // During local `expo start --web` dev server, route through Metro's `/milo-api` proxy
+  if (port === "8081" || port === "19006") {
+    return `${origin}/milo-api`;
+  }
+  // In single-URL FastAPI production hosting (Render / Docker), backend shares the same origin
+  return origin.replace(/\/$/, "");
+}
+
 /**
- * Automatically resolves the active backend URL from Expo Go's Metro hostUri:
+ * Automatically resolves the active backend URL:
+ * - On Web, connects to the same-origin FastAPI server (or Metro `/milo-api` proxy on dev ports).
  * - In Expo Tunnel mode (`*.exp.direct` / `*.ngrok*`), routes API calls through Metro's
  *   `/milo-api` proxy over HTTPS so 5G/cellular phones connect with a single tunnel.
  * - In LAN mode, routes via Metro's `/milo-api` proxy on the same LAN host:port.
  */
 export function getAutoDetectedApiUrl(): string | null {
+  const webUrl = getWebOriginApiUrl();
+  if (webUrl) {
+    return webUrl;
+  }
+
   const hostUri =
     Constants.expoConfig?.hostUri ||
     (Constants.expoGoConfig as { debuggerHost?: string } | null)?.debuggerHost ||
@@ -73,8 +123,11 @@ export async function getApiBaseUrl(): Promise<string> {
   const custom = (await AsyncStorage.getItem(API_URL_STORAGE_KEY))?.trim().replace(/\/$/, "");
   const autoUrl = getAutoDetectedApiUrl();
   if (custom) {
-    // If the phone switched to Expo Tunnel (e.g., 5G mobile data), ignore stale private LAN overrides
+    // Ignore stale private LAN overrides when running over HTTPS tunnel or browser deployment
     if (autoUrl?.startsWith("https://") && isPrivateLanHttpUrl(custom)) {
+      return autoUrl;
+    }
+    if (Platform.OS === "web" && autoUrl && isPrivateLanHttpUrl(custom)) {
       return autoUrl;
     }
     return custom;
@@ -271,6 +324,44 @@ async function apiFetch<T>(path: string, init?: RequestInit, timeoutMs = 18000):
   return (rawText ? JSON.parse(rawText) : {}) as T;
 }
 
+async function readAudioUploadPayload(
+  uri: string,
+  emptyErrorMessage: string
+): Promise<{ audioBase64: string; filename: string }> {
+  if (Platform.OS === "web") {
+    const res = await fetch(uri);
+    const blob = await res.blob();
+    const buffer = await blob.arrayBuffer();
+    if (buffer.byteLength < 256) {
+      throw new Error(emptyErrorMessage);
+    }
+    const mime = (blob.type || "").toLowerCase();
+    let filename = "voice.webm";
+    if (mime.includes("mp4") || mime.includes("m4a") || mime.includes("aac")) {
+      filename = "voice.m4a";
+    } else if (mime.includes("ogg")) {
+      filename = "voice.ogg";
+    } else if (mime.includes("wav")) {
+      filename = "voice.wav";
+    }
+    return {
+      audioBase64: uint8ToBase64(new Uint8Array(buffer)),
+      filename,
+    };
+  }
+
+  const fileUri =
+    uri.startsWith("file://") || uri.startsWith("content://") ? uri : `file://${uri}`;
+  const info = await FileSystem.getInfoAsync(fileUri);
+  if (!info.exists || (typeof info.size === "number" && info.size < 400)) {
+    throw new Error(emptyErrorMessage);
+  }
+  const audioBase64 = await FileSystem.readAsStringAsync(fileUri, {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  return { audioBase64, filename: "voice.m4a" };
+}
+
 export const miloApi = {
   health: () => apiFetch<{ status: string; configured: Record<string, boolean> }>("/health"),
 
@@ -356,21 +447,17 @@ export const miloApi = {
     apiFetch<ConversationTurn[]>(`/api/companion/history/${seniorId}`),
 
   transcribeAudio: async (uri: string, language?: "en" | "kn") => {
-    const fileUri = uri.startsWith("file://") || uri.startsWith("content://") ? uri : `file://${uri}`;
-    const info = await FileSystem.getInfoAsync(fileUri);
-    if (!info.exists || (typeof info.size === "number" && info.size < 400)) {
-      throw new Error("Recorded audio clip was empty.");
-    }
-    const audioBase64 = await FileSystem.readAsStringAsync(fileUri, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
+    const { audioBase64, filename } = await readAudioUploadPayload(
+      uri,
+      "Recorded audio clip was empty."
+    );
     return apiFetch<{ text: string; detected_language: string }>(
       "/api/companion/voice/stt-json",
       {
         method: "POST",
         body: JSON.stringify({
           audio_base64: audioBase64,
-          filename: "voice.m4a",
+          filename,
           language: language ?? null,
         }),
       },
@@ -386,21 +473,17 @@ export const miloApi = {
       screen_context?: string;
     }
   ) => {
-    const fileUri = uri.startsWith("file://") || uri.startsWith("content://") ? uri : `file://${uri}`;
-    const info = await FileSystem.getInfoAsync(fileUri);
-    if (!info.exists || (typeof info.size === "number" && info.size < 400)) {
-      throw new Error("Microphone clip was empty — please speak closer or check mic access.");
-    }
-    const audioBase64 = await FileSystem.readAsStringAsync(fileUri, {
-      encoding: FileSystem.EncodingType.Base64,
-    });
+    const { audioBase64, filename } = await readAudioUploadPayload(
+      uri,
+      "Microphone clip was empty — please speak closer or check mic access."
+    );
     return apiFetch<VoiceConverseResponse>(
       "/api/companion/voice/converse-json",
       {
         method: "POST",
         body: JSON.stringify({
           audio_base64: audioBase64,
-          filename: "voice.m4a",
+          filename,
           senior_id: params.senior_id,
           language: params.language ?? null,
           screen_context: params.screen_context || "chat",

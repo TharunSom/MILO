@@ -72,3 +72,14 @@ If your phone and laptop are on the **same Wi-Fi**:
 cd mobile
 npx expo start --lan
 ```
+
+---
+
+## 3. Deploy 1 Public Link (Zero-Install Web App + API on Render)
+
+The root [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml) bundle **both** the Expo Web version of `mobile/` and the FastAPI `backend/` into **one HTTPS URL** so anyone can open MILO directly in a phone or laptop browser (with voice, microphone, English/Kannada, check-ins, memories, games, and SOS):
+
+1. Open [Render](https://render.com) -> **New +** -> **Blueprint** (or **Web Service** -> Docker).
+2. Connect GitHub repo `TharunSom/MILO` (Render reads `render.yaml` + `Dockerfile`).
+3. Paste your 4 secret keys (`DATABASE_URL`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `ELEVENLABS_API_KEY`) in Render's Environment panel and click **Deploy**.
+4. Share the generated HTTPS URL (e.g. `https://milo-companion.onrender.com`). Every visitor opens MILO straight in their browser with HTTPS microphone support and automatic same-origin backend connectivity.

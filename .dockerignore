@@ -1,0 +1,15 @@
+**/.venv
+**/venv
+**/__pycache__
+**/.pytest_cache
+**/node_modules
+**/.expo
+**/dist
+**/.expo-web-verify
+**/.expo-android-verify
+.git
+**/.env
+**/.env.*
+!backend/.env.example
+!mobile/.env.example
+web

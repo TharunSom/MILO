@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -25,8 +24,10 @@ import {
   isExpoTunnelHost,
   miloApi,
   setApiBaseUrl,
+  showAppAlert,
   testServerHealth,
 } from "../src/lib/api";
+import { unlockBrowserAudio } from "../src/lib/audio";
 import { MILO_COLORS, MILO_TYPE } from "../src/theme/tokens";
 
 export default function OnboardingScreen() {
@@ -44,17 +45,20 @@ export default function OnboardingScreen() {
   const [serverUrl, setServerUrl] = useState("");
   const [testingConn, setTestingConn] = useState(false);
   const [connStatus, setConnStatus] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [showServerConfig, setShowServerConfig] = useState(Platform.OS !== "web");
   const [submitting, setSubmitting] = useState(false);
 
   const openSetup = async () => {
+    unlockBrowserAudio();
     const autoUrl = getAutoDetectedApiUrl();
     const current = autoUrl || (await getApiBaseUrl());
     setServerUrl(current);
     setConnStatus(
       autoUrl
         ? autoUrl.startsWith("https://")
-          ? `Auto-detected cross-network Expo Tunnel: ${autoUrl}`
-          : `Auto-detected laptop URL: ${autoUrl}`
+          ? `Connected automatically: ${autoUrl}`
+          : `Auto-detected URL: ${autoUrl}`
         : isExpoTunnelHost()
           ? "Expo Tunnel detected — check backend port 8000 is running on the laptop."
           : null
@@ -78,8 +82,12 @@ export default function OnboardingScreen() {
   };
 
   const handleCreate = async () => {
+    unlockBrowserAudio();
+    setErrorMsg(null);
     if (!fullName.trim()) {
-      Alert.alert("Name Required", "Please share your name so MILO can greet you personally.");
+      const msg = "Please share your name so MILO can greet you personally.";
+      setErrorMsg(msg);
+      showAppAlert("Name Required", msg);
       return;
     }
     setSubmitting(true);
@@ -110,10 +118,10 @@ export default function OnboardingScreen() {
       } else if (!autoUrl) {
         await clearApiBaseUrl();
       }
-      Alert.alert(
-        "Connection Needed",
-        `${err instanceof Error ? err.message : "Backend unreachable."}`
-      );
+      const errText = err instanceof Error ? err.message : "Backend unreachable.";
+      setErrorMsg(errText);
+      setShowServerConfig(true);
+      showAppAlert("Connection Needed", errText);
     } finally {
       setSubmitting(false);
     }
@@ -274,31 +282,41 @@ export default function OnboardingScreen() {
                   </View>
                 </View>
 
-                <View style={styles.fieldGroup}>
-                  <Text style={styles.label}>Backend Server URL</Text>
-                  <View style={styles.serverRow}>
-                    <TextInput
-                      value={serverUrl}
-                      onChangeText={setServerUrl}
-                      autoCapitalize="none"
-                      placeholder="Auto-detected or http://<laptop-ip>:8000"
-                      placeholderTextColor={MILO_COLORS.inkMuted}
-                      style={[styles.input, { flex: 1 }]}
-                    />
-                    <Pressable
-                      onPress={() => void handleTestServer()}
-                      disabled={testingConn}
-                      style={styles.testBtn}
-                    >
-                      <Text style={styles.testBtnText}>
-                        {testingConn ? "..." : "Test"}
-                      </Text>
-                    </Pressable>
+                {showServerConfig ? (
+                  <View style={styles.fieldGroup}>
+                    <Text style={styles.label}>Backend Server URL</Text>
+                    <View style={styles.serverRow}>
+                      <TextInput
+                        value={serverUrl}
+                        onChangeText={setServerUrl}
+                        autoCapitalize="none"
+                        placeholder="Auto-detected or http://<laptop-ip>:8000"
+                        placeholderTextColor={MILO_COLORS.inkMuted}
+                        style={[styles.input, { flex: 1 }]}
+                      />
+                      <Pressable
+                        onPress={() => void handleTestServer()}
+                        disabled={testingConn}
+                        style={styles.testBtn}
+                      >
+                        <Text style={styles.testBtnText}>
+                          {testingConn ? "..." : "Test"}
+                        </Text>
+                      </Pressable>
+                    </View>
+                    {connStatus && (
+                      <Text style={styles.connHint}>{connStatus}</Text>
+                    )}
                   </View>
-                  {connStatus && (
-                    <Text style={styles.connHint}>{connStatus}</Text>
-                  )}
-                </View>
+                ) : (
+                  <Pressable onPress={() => setShowServerConfig(true)} style={{ alignSelf: "flex-start" }}>
+                    <Text style={styles.advancedToggle}>Server connected automatically · Configure URL</Text>
+                  </Pressable>
+                )}
+
+                {errorMsg && (
+                  <Text style={styles.errorBanner}>{errorMsg}</Text>
+                )}
 
                 <Pressable
                   onPress={() => void handleCreate()}
@@ -428,4 +446,16 @@ const styles = StyleSheet.create({
   },
   testBtnText: { fontSize: 13, fontWeight: "800", color: MILO_COLORS.tealGlow },
   connHint: { fontSize: 11.5, lineHeight: 16, color: MILO_COLORS.inkSecondary, marginTop: 2 },
+  advancedToggle: { fontSize: 12, color: MILO_COLORS.inkMuted, textDecorationLine: "underline" },
+  errorBanner: {
+    fontSize: 13,
+    lineHeight: 18,
+    color: "#FCA5A5",
+    backgroundColor: "rgba(239, 68, 68, 0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(239, 68, 68, 0.35)",
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
 });

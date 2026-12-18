@@ -465,3 +465,36 @@ def test_world_knowledge_detection_and_injection(tmp_path: Path, monkeypatch):
         assert "current_datetime_ist" in captured_prompts[0]
     finally:
         db.close()
+
+
+def test_web_spa_static_serving(tmp_path: Path, monkeypatch):
+    web_dir = tmp_path / "static_web"
+    asset_dir = web_dir / "_expo" / "static"
+    asset_dir.mkdir(parents=True)
+    (web_dir / "index.html").write_text("<html><body>MILO SPA</body></html>", encoding="utf-8")
+    (asset_dir / "app.js").write_text("console.log('milo');", encoding="utf-8")
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_spa.db'}")
+    monkeypatch.setenv("STATIC_WEB_DIR", str(web_dir))
+    setup_test_db(tmp_path)
+
+    with TestClient(app) as client:
+        r_root = client.get("/")
+        assert r_root.status_code == 200
+        assert "MILO SPA" in r_root.text
+
+        r_route = client.get("/onboarding")
+        assert r_route.status_code == 200
+        assert "MILO SPA" in r_route.text
+
+        r_asset = client.get("/_expo/static/app.js")
+        assert r_asset.status_code == 200
+        assert "console.log('milo')" in r_asset.text
+
+        r_health = client.get("/health")
+        assert r_health.status_code == 200
+        assert r_health.json()["status"] == "ok"
+
+        r_missing_api = client.get("/api/nonexistent")
+        assert r_missing_api.status_code == 404
+
