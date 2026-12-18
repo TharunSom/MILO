@@ -135,6 +135,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   const loopGenRef = useRef(0);
   const manualForceSubmitRef = useRef(false);
   const idleConvoWindowsRef = useRef(0);
+  const standbyErrorsRef = useRef(0);
 
   seniorRef.current = senior;
   languageRef.current = language;
@@ -157,15 +158,23 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     async (deleteRecordedFile = true): Promise<string | null> => {
       try {
         const status = recorder.getStatus();
+        const beforeUrl = recorder.uri || status.url;
         if (status.isRecording) {
           await recorder.stop();
+          if (!deleteRecordedFile) {
+            await sleep(45);
+          }
         }
-        const uri = recorder.uri || status.url;
-        if (deleteRecordedFile && uri) {
-          void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+        const postUrl = recorder.uri || recorder.getStatus().url || beforeUrl;
+        const normalized =
+          postUrl && !postUrl.startsWith("file://") && !postUrl.startsWith("content://")
+            ? `file://${postUrl}`
+            : postUrl;
+        if (deleteRecordedFile && normalized) {
+          void FileSystem.deleteAsync(normalized, { idempotent: true }).catch(() => {});
           return null;
         }
-        return uri || null;
+        return normalized || null;
       } catch {
         return null;
       }
@@ -411,6 +420,8 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
     async (textToSend: string, isJokeReq = false) => {
       const clean = textToSend.trim();
       if (!clean || processingRef.current) return;
+      const autoJoke =
+        isJokeReq || /\b(?:joke|funny|laugh)\b|ತಮಾಷೆ|ಹಾಸ್ಯ|ನಗು/i.test(clean);
 
       let activeSenior = seniorRef.current;
       if (!activeSenior) {
@@ -449,10 +460,10 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       setOrbState(
         "think",
         languageRef.current === "kn"
-          ? isJokeReq
+          ? autoJoke
             ? "ನಿಮಗಾಗಿ ಹೊಸ ತಮಾಷೆಯನ್ನು ಸಿದ್ಧಪಡಿಸುತ್ತಿದ್ದೇನೆ..."
             : "ಯೋಚಿಸುತ್ತಿದ್ದೇನೆ..."
-          : isJokeReq
+          : autoJoke
           ? "Cooking up a fresh robot joke for you..."
           : "Thinking...",
         false
@@ -464,7 +475,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           message: clean,
           language: languageRef.current,
           screen_context: currentScreenRef.current,
-          request_joke: isJokeReq,
+          request_joke: autoJoke,
         });
 
         setOrbState(res.orb_expression || "calm", res.reply, res.is_joke);
@@ -851,8 +862,12 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         } else if (mode === "standby") {
           if (
             speechActive &&
+            st.durationMillis >= 450 &&
             (now - lastSpeechAt >= 550 || st.durationMillis >= 5500)
           ) {
+            action = "transcribe";
+          } else if (noMeterPolls >= 16 && st.durationMillis >= 2800) {
+            // Fallback for Android devices where hardware metering isn't reported
             action = "transcribe";
           } else if (!speechActive && st.durationMillis >= 2600) {
             action = "recycle";
@@ -861,10 +876,11 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           // Active human-like conversation mode
           if (
             speechActive &&
+            st.durationMillis >= 450 &&
             (now - lastSpeechAt >= 650 || st.durationMillis >= 9500)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 24 && st.durationMillis >= 3500) {
+          } else if (noMeterPolls >= 22 && st.durationMillis >= 3200) {
             // Fallback for Android devices where hardware metering is unavailable
             action = "transcribe";
           } else if (!speechActive && st.durationMillis >= 8500) {
@@ -912,8 +928,15 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
               // Auto-detect language in standby so both "Hey Milo" (EN) and "ಹೇ ಮೈಲೋ" (KN) wake cleanly
               const stt = await miloApi.transcribeAudio(uri, undefined);
               transcript = (stt.text || "").trim();
-            } catch {
+              standbyErrorsRef.current = 0;
+            } catch (err) {
               transcript = "";
+              standbyErrorsRef.current += 1;
+              if (standbyErrorsRef.current === 3) {
+                const msg =
+                  err instanceof Error ? err.message : "Voice standby connection issue.";
+                setOrbSpeech(msg);
+              }
             } finally {
               void FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
             }

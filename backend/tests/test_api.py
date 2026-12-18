@@ -303,3 +303,33 @@ def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
         assert s_body["is_sleep"] is True
         assert "ವಿಶ್ರಾಂತಿ" in s_body["reply"]
         assert s_body["audio_base64"]
+
+        # JSON base64 variants used by Android / Expo Go tunnel
+        monkeypatch.setattr(
+            companion_router,
+            "transcribe_audio_bytes",
+            lambda raw, filename="voice.m4a", language=None: {
+                "text": "Hey Milo",
+                "detected_language": "en",
+            },
+        )
+        b64_in = base64.b64encode(b"fake-m4a-bytes").decode("ascii")
+        stt_json = client.post(
+            "/api/companion/voice/stt-json",
+            json={"audio_base64": b64_in, "filename": "voice.m4a"},
+        )
+        assert stt_json.status_code == 200
+        assert stt_json.json()["text"] == "Hey Milo"
+
+        conv_json = client.post(
+            "/api/companion/voice/converse-json",
+            json={
+                "audio_base64": b64_in,
+                "filename": "voice.m4a",
+                "senior_id": senior_id,
+                "language": "kn",
+                "screen_context": "chat",
+            },
+        )
+        assert conv_json.status_code == 200
+        assert conv_json.json()["audio_base64"]

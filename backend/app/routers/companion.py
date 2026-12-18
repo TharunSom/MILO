@@ -1,4 +1,5 @@
 import base64
+import binascii
 import logging
 import re
 
@@ -14,7 +15,9 @@ from app.schemas import (
     ChatRequest,
     ChatResponse,
     ConversationTurnOut,
+    VoiceConverseJsonRequest,
     VoiceConverseResponse,
+    VoiceSttJsonRequest,
     WalkthroughResponse,
 )
 from app.services.agent import run_milo_agent
@@ -245,30 +248,34 @@ async def text_to_speech(payload: TTSRequest):
         raise HTTPException(status_code=502, detail=f"TTS failed: {exc}") from exc
 
 
-@router.post("/voice/converse", response_model=VoiceConverseResponse)
-async def voice_converse_turn(
+def _decode_audio_base64(raw_b64: str) -> bytes:
+    cleaned = raw_b64.strip()
+    if "," in cleaned and cleaned.startswith("data:"):
+        cleaned = cleaned.split(",", 1)[1]
+    try:
+        audio_bytes = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio payload") from exc
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload")
+    return audio_bytes
+
+
+async def _execute_voice_converse_turn(
+    *,
+    audio_bytes: bytes,
+    filename: str,
+    senior: SeniorProfile,
+    lang: str,
+    screen_context: str,
     background_tasks: BackgroundTasks,
-    audio: UploadFile = File(...),
-    senior_id: str = Form(...),
-    language: str | None = Form(default=None),
-    screen_context: str = Form(default="chat"),
-    db: Session = Depends(get_db),
-):
-    """Single-trip voice turn: Whisper STT -> Milo LLM -> ElevenLabs/Edge MP3 base64."""
-    senior = db.get(SeniorProfile, senior_id)
-    if senior is None:
-        raise HTTPException(status_code=404, detail="Senior profile not found")
-
-    raw = await audio.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Empty audio upload")
-
-    lang = language or senior.preferred_language or "en"
+    db: Session,
+) -> VoiceConverseResponse:
     try:
         stt = await run_in_threadpool(
             transcribe_audio_bytes,
-            raw,
-            filename=audio.filename or "voice.m4a",
+            audio_bytes,
+            filename=filename or "voice.m4a",
             language=lang,
         )
     except ServiceNotConfiguredError as exc:
@@ -341,4 +348,74 @@ async def voice_converse_turn(
         is_sleep=False,
         audio_base64=audio_b64,
         **result,
+    )
+
+
+@router.post("/voice/stt-json")
+async def speech_to_text_json(payload: VoiceSttJsonRequest):
+    raw = _decode_audio_base64(payload.audio_base64)
+    try:
+        return await run_in_threadpool(
+            transcribe_audio_bytes,
+            raw,
+            filename=payload.filename or "voice.m4a",
+            language=payload.language,
+        )
+    except ServiceNotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"STT failed: {exc}") from exc
+
+
+@router.post("/voice/converse", response_model=VoiceConverseResponse)
+async def voice_converse_turn(
+    background_tasks: BackgroundTasks,
+    audio: UploadFile = File(...),
+    senior_id: str = Form(...),
+    language: str | None = Form(default=None),
+    screen_context: str = Form(default="chat"),
+    db: Session = Depends(get_db),
+):
+    """Single-trip voice turn (multipart): Whisper STT -> Milo LLM -> ElevenLabs/Edge MP3 base64."""
+    senior = db.get(SeniorProfile, senior_id)
+    if senior is None:
+        raise HTTPException(status_code=404, detail="Senior profile not found")
+
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload")
+
+    lang = language or senior.preferred_language or "en"
+    return await _execute_voice_converse_turn(
+        audio_bytes=raw,
+        filename=audio.filename or "voice.m4a",
+        senior=senior,
+        lang=lang,
+        screen_context=screen_context,
+        background_tasks=background_tasks,
+        db=db,
+    )
+
+
+@router.post("/voice/converse-json", response_model=VoiceConverseResponse)
+async def voice_converse_turn_json(
+    payload: VoiceConverseJsonRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Single-trip voice turn (JSON base64) resilient across Android/React Native & tunnels."""
+    senior = db.get(SeniorProfile, payload.senior_id)
+    if senior is None:
+        raise HTTPException(status_code=404, detail="Senior profile not found")
+
+    raw = _decode_audio_base64(payload.audio_base64)
+    lang = payload.language or senior.preferred_language or "en"
+    return await _execute_voice_converse_turn(
+        audio_bytes=raw,
+        filename=payload.filename,
+        senior=senior,
+        lang=lang,
+        screen_context=payload.screen_context,
+        background_tasks=background_tasks,
+        db=db,
     )

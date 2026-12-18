@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
+import * as FileSystem from "expo-file-system/legacy";
 
 const API_URL_STORAGE_KEY = "milo_api_url";
 const SENIOR_ID_STORAGE_KEY = "milo_senior_id";
@@ -348,30 +349,26 @@ export const miloApi = {
     apiFetch<ConversationTurn[]>(`/api/companion/history/${seniorId}`),
 
   transcribeAudio: async (uri: string, language?: "en" | "kn") => {
-    const base = await getApiBaseUrl();
-    const formData = new FormData();
-    formData.append("audio", {
-      uri,
-      name: "voice.m4a",
-      type: "audio/m4a",
-    } as unknown as Blob);
-    if (language) {
-      formData.append("language", language);
+    const fileUri = uri.startsWith("file://") || uri.startsWith("content://") ? uri : `file://${uri}`;
+    const info = await FileSystem.getInfoAsync(fileUri);
+    if (!info.exists || (typeof info.size === "number" && info.size < 400)) {
+      throw new Error("Recorded audio clip was empty.");
     }
-    const res = await fetchWithTimeout(
-      `${base}/api/companion/voice/stt`,
+    const audioBase64 = await FileSystem.readAsStringAsync(fileUri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return apiFetch<{ text: string; detected_language: string }>(
+      "/api/companion/voice/stt-json",
       {
         method: "POST",
-        body: formData,
+        body: JSON.stringify({
+          audio_base64: audioBase64,
+          filename: "voice.m4a",
+          language: language ?? null,
+        }),
       },
-      base,
       25000
     );
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.detail || `Speech recognition failed (${res.status})`);
-    }
-    return res.json() as Promise<{ text: string; detected_language: string }>;
   },
 
   converseVoice: async (
@@ -382,40 +379,28 @@ export const miloApi = {
       screen_context?: string;
     }
   ) => {
-    const base = await getApiBaseUrl();
-    const formData = new FormData();
-    formData.append("audio", {
-      uri,
-      name: "voice.m4a",
-      type: "audio/m4a",
-    } as unknown as Blob);
-    formData.append("senior_id", params.senior_id);
-    if (params.language) {
-      formData.append("language", params.language);
+    const fileUri = uri.startsWith("file://") || uri.startsWith("content://") ? uri : `file://${uri}`;
+    const info = await FileSystem.getInfoAsync(fileUri);
+    if (!info.exists || (typeof info.size === "number" && info.size < 400)) {
+      throw new Error("Microphone clip was empty — please speak closer or check mic access.");
     }
-    if (params.screen_context) {
-      formData.append("screen_context", params.screen_context);
-    }
-    const res = await fetchWithTimeout(
-      `${base}/api/companion/voice/converse`,
+    const audioBase64 = await FileSystem.readAsStringAsync(fileUri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return apiFetch<VoiceConverseResponse>(
+      "/api/companion/voice/converse-json",
       {
         method: "POST",
-        body: formData,
+        body: JSON.stringify({
+          audio_base64: audioBase64,
+          filename: "voice.m4a",
+          senior_id: params.senior_id,
+          language: params.language ?? null,
+          screen_context: params.screen_context || "chat",
+        }),
       },
-      base,
       28000
     );
-    if (!res.ok) {
-      let msg = `Voice conversation failed (${res.status})`;
-      try {
-        const err = await res.json();
-        if (err?.detail) msg = String(err.detail);
-      } catch {
-        // Ignore non-JSON error body
-      }
-      throw new Error(msg);
-    }
-    return res.json() as Promise<VoiceConverseResponse>;
   },
 
   submitCheckin: (payload: {

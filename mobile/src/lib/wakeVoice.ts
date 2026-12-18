@@ -13,7 +13,6 @@ export const MILO_VOICE_RECORDING_OPTIONS: RecordingOptions = {
   android: {
     ...RecordingPresets.HIGH_QUALITY.android,
     sampleRate: 16000,
-    audioSource: "voice_recognition",
   },
   ios: {
     ...RecordingPresets.HIGH_QUALITY.ios,

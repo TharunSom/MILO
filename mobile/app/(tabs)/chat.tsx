@@ -11,7 +11,7 @@ import {
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
   BookmarkPlus,
@@ -34,6 +34,7 @@ import { MILO_COLORS } from "../../src/theme/tokens";
 
 export default function TalkStudioScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const {
     senior,
     language,
@@ -235,11 +236,11 @@ export default function TalkStudioScreen() {
 
           {!showTranscript ? (
             <View style={styles.studioStage}>
-              <HarmonicOrbStage state={voiceState} size={172}>
+              <HarmonicOrbStage state={voiceState} size={156}>
                 <MiloOrb
                   expression={isListening ? "listen" : orbExpression}
                   speaking={voiceSpeaking}
-                  size={148}
+                  size={134}
                 />
               </HarmonicOrbStage>
 
@@ -376,8 +377,8 @@ export default function TalkStudioScreen() {
             </View>
           )}
 
-          {/* Studio 3-Button Control Dock above Floating Tab Bar */}
-          <View style={styles.dock}>
+          {/* Studio 3-Button Control Dock cleanly above the raised center tab orb */}
+          <View style={[styles.dock, { paddingBottom: Math.max(134, 118 + insets.bottom) }]}>
             <Pressable
               onPress={() => {
                 if (showTranscript) {
@@ -617,7 +618,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 26,
-    paddingBottom: 102,
+    paddingBottom: 134,
     paddingTop: 6,
   },
   sideDockBtn: {

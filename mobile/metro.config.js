@@ -38,16 +38,22 @@ finalConfig.server = {
       }
 
       const targetPath = req.url.slice(API_PREFIX.length) || "/";
+      const proxyHeaders = {
+        ...req.headers,
+        host: `${BACKEND_HOST}:${BACKEND_PORT}`,
+      };
+      delete proxyHeaders.connection;
+      delete proxyHeaders["keep-alive"];
+      delete proxyHeaders["transfer-encoding"];
+      delete proxyHeaders.upgrade;
+
       const proxyReq = http.request(
         {
           hostname: BACKEND_HOST,
           port: BACKEND_PORT,
           path: targetPath,
           method: req.method,
-          headers: {
-            ...req.headers,
-            host: `${BACKEND_HOST}:${BACKEND_PORT}`,
-          },
+          headers: proxyHeaders,
         },
         (proxyRes) => {
           res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);

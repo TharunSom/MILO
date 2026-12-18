@@ -122,6 +122,20 @@ class VoiceConverseResponse(BaseModel):
     audio_base64: str | None = None
 
 
+class VoiceSttJsonRequest(BaseModel):
+    audio_base64: str = Field(..., min_length=8)
+    filename: str = "voice.m4a"
+    language: LanguageCode | None = None
+
+
+class VoiceConverseJsonRequest(BaseModel):
+    audio_base64: str = Field(..., min_length=8)
+    filename: str = "voice.m4a"
+    senior_id: str
+    language: LanguageCode | None = None
+    screen_context: str = "chat"
+
+
 class WalkthroughResponse(BaseModel):
     screen: str
     guidance: str
