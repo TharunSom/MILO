@@ -295,7 +295,11 @@ async def _execute_voice_converse_turn(
         raise HTTPException(status_code=502, detail=f"STT failed: {exc}") from exc
 
     transcript = str(stt.get("text") or "").strip()
-    if not transcript or re.fullmatch(r"[\s\W_]+", transcript):
+    if (
+        not transcript
+        or re.fullmatch(r"[\s\W_]+", transcript)
+        or transcript.lower().strip(".!?") in ("you", "oh", "there", "uh", "um")
+    ):
         return VoiceConverseResponse(transcript="", reply="", orb_expression="listen")
 
     lowered = transcript.lower()

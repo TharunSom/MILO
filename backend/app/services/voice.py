@@ -22,6 +22,29 @@ def _get_tts_http_client() -> httpx.AsyncClient:
     return client
 
 
+_SILENCE_NOISE_PATTERNS = (
+    "subscribe",
+    "ghiền mì gõ",
+    "amara.org",
+    "thank you for watching",
+    "thanks for watching",
+)
+
+
+def _is_whisper_noise(text: str, segments: list) -> bool:
+    cleaned = text.strip()
+    if not cleaned:
+        return True
+    lower = cleaned.lower()
+    if any(p in lower for p in _SILENCE_NOISE_PATTERNS):
+        return True
+    if segments:
+        probs = [float(getattr(seg, "no_speech_prob", 0.0) or 0.0) for seg in segments]
+        if probs and all(p > 0.78 for p in probs) and len(cleaned.split()) <= 3:
+            return True
+    return False
+
+
 def transcribe_audio_bytes(
     audio_bytes: bytes,
     filename: str = "voice.m4a",
@@ -38,19 +61,28 @@ def transcribe_audio_bytes(
     file_obj = io.BytesIO(audio_bytes)
     file_obj.name = filename or "voice.m4a"
 
+    prompt_hint = (
+        "ನಮಸ್ಕಾರ, ಹೇ ಮೈಲೋ, ಹೇ ಮಿಲೋ, ತಮಾಷೆ, ಹವಾಮಾನ. Hey Milo."
+        if language == "kn"
+        else "Hey Milo, Hi Milo, what's the weather today, tell me a joke."
+    )
     kwargs: dict = {
         "file": (file_obj.name, audio_bytes),
         "model": settings.groq_stt_model,
         "response_format": "verbose_json",
+        "prompt": prompt_hint,
+        "temperature": 0.0,
     }
     if language in ("en", "kn"):
         kwargs["language"] = language
 
     transcription = client.audio.transcriptions.create(**kwargs)
-    text = getattr(transcription, "text", "") or ""
+    raw_text = (getattr(transcription, "text", "") or "").strip()
     detected_lang = getattr(transcription, "language", None) or (language or "en")
+    segments = getattr(transcription, "segments", None) or []
+    clean_text = "" if _is_whisper_noise(raw_text, segments) else raw_text
     return {
-        "text": text.strip(),
+        "text": clean_text,
         "detected_language": str(detected_lang),
     }
 

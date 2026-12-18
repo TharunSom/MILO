@@ -14,7 +14,9 @@ export function FloatingMiloGuide() {
     voiceSpeaking,
     voiceMode,
     conversationPhase,
+    micLevel,
     toggleWakeWord,
+    startConversation,
     stopActiveVoice,
     currentScreen,
   } = useMilo();
@@ -63,6 +65,8 @@ export function FloatingMiloGuide() {
   const onToggleWake = () => {
     if (voiceMode === "conversation") {
       void stopActiveVoice(true);
+    } else if (voiceMode === "standby") {
+      void startConversation({ greet: true });
     } else {
       void toggleWakeWord();
     }
@@ -73,9 +77,13 @@ export function FloatingMiloGuide() {
       ? isKn
         ? "ನೇರ · ನಿಲ್ಲಿ"
         : "Live · Pause"
-      : isKn
-        ? "ಹೇ ಮಿಲೋ"
-        : "Hey Milo";
+      : voiceMode === "standby"
+        ? isKn
+          ? "ಹೇ ಮಿಲೋ"
+          : "Hey Milo"
+        : isKn
+          ? "ಮೈಕ್ ಆಫ್"
+          : "Enable Mic";
 
   return (
     <View style={styles.container} pointerEvents="box-none">
@@ -83,7 +91,13 @@ export function FloatingMiloGuide() {
         <View style={styles.bubble}>
           <View style={styles.header}>
             <View style={styles.statusRow}>
-              <View style={[styles.liveDot, wakeActive && styles.liveDotBright]} />
+              <View
+                style={[
+                  styles.liveDot,
+                  wakeActive && styles.liveDotBright,
+                  micLevel > 0.14 && { backgroundColor: MILO_COLORS.goldGlow, transform: [{ scale: 1.25 }] },
+                ]}
+              />
               <Text style={styles.statusText} numberOfLines={1}>
                 MILO · {statusLabel}
               </Text>

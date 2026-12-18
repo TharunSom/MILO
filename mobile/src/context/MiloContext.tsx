@@ -792,7 +792,8 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
       setConversationPhase(mode === "conversation" ? "listening" : "wake_listening");
       manualForceSubmitRef.current = false;
 
-      let noiseFloorDb = -52;
+      let ambientDb: number | null = null;
+      let speechPeakDb = -60;
       let speechActive = false;
       let voicedFrames = 0;
       let lastSpeechAt = Date.now();
@@ -817,16 +818,27 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           const levelNorm = Math.max(0, Math.min(1, (meter + 58) / 42));
           setMicLevel(levelNorm);
 
-          // Only adapt ambient floor on genuine quiet frames so immediate follow-up speech isn't masked
-          if (!speechActive && meter <= -40) {
-            noiseFloorDb = Math.max(-70, Math.min(-40, noiseFloorDb * 0.8 + meter * 0.2));
-          }
-          const thresholdDb = Math.max(-42, Math.min(-28, noiseFloorDb + 9));
-          if (meter > thresholdDb) {
-            voicedFrames += 1;
-            lastSpeechAt = now;
-            if (voicedFrames >= 2) {
-              speechActive = true;
+          // Skip initial 220ms focus/tap settle transient before detecting speech
+          if (st.durationMillis < 220) {
+            ambientDb = ambientDb === null ? meter : ambientDb * 0.7 + meter * 0.3;
+          } else if (!speechActive) {
+            ambientDb = ambientDb === null ? meter : ambientDb * 0.85 + meter * 0.15;
+            const startThreshold = Math.min(-10, ambientDb + 7.5);
+            if (meter > startThreshold) {
+              voicedFrames += 1;
+              speechPeakDb = Math.max(speechPeakDb, meter);
+              lastSpeechAt = now;
+              if (voicedFrames >= 2) {
+                speechActive = true;
+              }
+            } else {
+              voicedFrames = 0;
+            }
+          } else {
+            speechPeakDb = Math.max(speechPeakDb, meter);
+            const stopThreshold = Math.max((ambientDb ?? -45) + 5.0, speechPeakDb - 13);
+            if (meter > stopThreshold) {
+              lastSpeechAt = now;
             }
           }
         } else {
@@ -846,28 +858,28 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         } else if (mode === "standby") {
           if (
             speechActive &&
-            st.durationMillis >= 450 &&
-            (now - lastSpeechAt >= 550 || st.durationMillis >= 5500)
+            st.durationMillis >= 400 &&
+            (now - lastSpeechAt >= 420 || st.durationMillis >= 3800)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 16 && st.durationMillis >= 2800) {
+          } else if (noMeterPolls >= 16 && st.durationMillis >= 2500) {
             // Fallback for Android devices where hardware metering isn't reported
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 2600) {
+          } else if (!speechActive && st.durationMillis >= 2200) {
             action = "recycle";
           }
         } else {
           // Active human-like conversation mode
           if (
             speechActive &&
-            st.durationMillis >= 420 &&
-            (now - lastSpeechAt >= 450 || st.durationMillis >= 9500)
+            st.durationMillis >= 400 &&
+            (now - lastSpeechAt >= 420 || st.durationMillis >= 7000)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 20 && st.durationMillis >= 3000) {
+          } else if (noMeterPolls >= 20 && st.durationMillis >= 2800) {
             // Fallback for Android devices where hardware metering is unavailable
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 8500) {
+          } else if (!speechActive && st.durationMillis >= 6500) {
             action = "recycle";
           }
         }
@@ -909,8 +921,9 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           if (mode === "standby") {
             let transcript = "";
             try {
-              // Auto-detect language in standby so both "Hey Milo" (EN) and "ಹೇ ಮೈಲೋ" (KN) wake cleanly
-              const stt = await miloApi.transcribeAudio(uri, undefined);
+              // Pin English in standby EN mode to avoid Malay/Vietnamese noise hallucinations; auto-detect in KN for bilingual wake
+              const standbyLang = languageRef.current === "en" ? "en" : undefined;
+              const stt = await miloApi.transcribeAudio(uri, standbyLang);
               transcript = (stt.text || "").trim();
               standbyErrorsRef.current = 0;
             } catch (err) {
@@ -963,6 +976,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
+          const priorSpeech = orbSpeechRef.current;
           processingRef.current = true;
           setSendingChat(true);
           setConversationPhase("processing");
@@ -982,6 +996,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
 
             const cleanTranscript = (res.transcript || "").trim();
             if (!cleanTranscript || isWhisperSilenceHallucination(cleanTranscript)) {
+              setOrbState("listen", priorSpeech, false);
               processingRef.current = false;
               setSendingChat(false);
               setConversationPhase("listening");

@@ -181,7 +181,7 @@ export async function playAudioUri(outUri: string, deleteAfter = true): Promise<
       if (!adjustedTimeoutForDuration && status.isLoaded && status.duration > 0) {
         adjustedTimeoutForDuration = true;
         if (timer) clearTimeout(timer);
-        const safeMs = Math.min(45000, Math.max(4000, Math.ceil((status.duration + 3) * 1000)));
+        const safeMs = Math.min(45000, Math.max(2500, Math.ceil((status.duration + 1.5) * 1000)));
         timer = setTimeout(() => {
           cleanup();
           resolve();
@@ -189,6 +189,7 @@ export async function playAudioUri(outUri: string, deleteAfter = true): Promise<
       }
       if (
         status.didJustFinish ||
+        status.playbackState === "ended" ||
         (hasStartedPlaying &&
           status.isLoaded &&
           !status.playing &&

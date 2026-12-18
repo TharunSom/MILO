@@ -8,6 +8,7 @@ from app.main import app
 from app.models import SeniorProfile
 from app.routers import companion as companion_router
 from app.services import agent as agent_module
+from app.services import voice as voice_module
 from app.services.safety import evaluate_safety_signals
 from app.services.weather import extract_weather_city, is_weather_query
 
@@ -398,3 +399,13 @@ def test_weather_detection_and_injection(tmp_path: Path, monkeypatch):
         assert len(res["pending_turn_records"]) == 2
     finally:
         db.close()
+
+
+def test_whisper_noise_filter():
+    class Seg:
+        def __init__(self, prob: float):
+            self.no_speech_prob = prob
+
+    assert voice_module._is_whisper_noise("Hãy subscribe cho kênh Ghiền Mì Gõ", []) is True
+    assert voice_module._is_whisper_noise("Oh...", [Seg(0.85)]) is True
+    assert voice_module._is_whisper_noise("Hey Milo", [Seg(0.05)]) is False

@@ -31,48 +31,56 @@ const HALLUCINATION_SET = new Set([
   "thanks for watching.",
   "you",
   "you.",
+  "oh",
+  "oh...",
+  "there",
+  "there.",
   "bye",
   "bye.",
   "subtitles by the amara.org community",
   "amara.org",
   "...",
+  "..",
   ".",
 ]);
 
-/** Filters empty strings and known Whisper silence hallucinations. */
+/** Filters empty strings, punctuation, and known Whisper silence/non-target hallucinations. */
 export function isWhisperSilenceHallucination(text: string): boolean {
   const cleaned = text.trim();
   if (!cleaned) return true;
   const lower = cleaned.toLowerCase().replace(/\s+/g, " ");
   if (HALLUCINATION_SET.has(lower)) return true;
+  if (/(?:subscribe|ghiền mì gõ|amara\.org|subtitles by)/i.test(lower)) return true;
   // Reject punctuation-only artifacts
   if (/^[\s.,!?;:\-…'"()]+$/.test(cleaned)) return true;
+  // Reject foreign-script silence hallucinations (only Latin EN & Kannada supported)
+  if (/[^\u0000-\u024F\u0C80-\u0CFF\s.,!?;:'"()\-0-9₹°]/.test(cleaned)) return true;
   return false;
 }
 
 /**
  * Detects spoken wake phrases ("Hey Milo", "Hi Milo", "Milo", Kannada equivalents,
- * and common Whisper phonetic spellings) and returns any trailing command.
+ * and common Whisper phonetic variants) and returns any trailing command.
  */
 export function parseWakeWord(rawText: string): { matched: boolean; command: string } {
   const trimmed = rawText.trim();
   if (!trimmed) return { matched: false, command: "" };
 
   const enGreetRegex =
-    /(?:^|[\s,.;:!?])(?:hey|hi|hello|ok|okay|yo|dear|a)\s+(?:milo|mylo|milow|meelo|my\s+low)\b[\s,.:;!?-]*(.*)$/i;
+    /(?:^|[\s,.;:!?])(?:hey|hi|hello|ok|okay|yo|eh|dear|a|two,?\s*hey)\s*[,\s]*(?:milo|mylo|milow|meelo|melo|my\s+low|my\s+love|below|mila|mallow)\b[\s,.:;!?-]*(.*)$/i;
   const m1 = trimmed.match(enGreetRegex);
   if (m1) {
     return { matched: true, command: (m1[1] || "").trim() };
   }
 
-  const enDirectRegex = /^(?:milo|mylo|milow|meelo)\b[\s,.:;!?-]*(.*)$/i;
+  const enDirectRegex = /^(?:milo|mylo|milow|meelo|melo)\b[\s,.:;!?-]*(.*)$/i;
   const m2 = trimmed.match(enDirectRegex);
   if (m2) {
     return { matched: true, command: (m2[1] || "").trim() };
   }
 
   const knRegex =
-    /(?:^|\s)(?:ಹೇ|ಹಲೋ|ಓಕೆ|ನಮಸ್ಕಾರ)?\s*(?:ಮೈಲೋ|ಮಿಲೋ)[\s,.:;!?-]*(.*)$/u;
+    /(?:^|\s)(?:ಹೇ|ಹಲೋ|ಓಕೆ|ನಮಸ್ಕಾರ)?\s*(?:ಮೈಲೋ|ಮಿಲೋ|ಮೈಲೊ|ಮೇಲೋ)[\s,.:;!?-]*(.*)$/u;
   const m3 = trimmed.match(knRegex);
   if (m3) {
     return { matched: true, command: (m3[1] || "").trim() };
