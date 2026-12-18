@@ -49,6 +49,7 @@ def transcribe_audio_bytes(
     audio_bytes: bytes,
     filename: str = "voice.m4a",
     language: str | None = None,
+    is_wake_check: bool = False,
 ) -> dict[str, str]:
     """Transcribe senior voice audio via Groq Whisper (supports English & Kannada)."""
     client = get_groq_client()
@@ -61,19 +62,23 @@ def transcribe_audio_bytes(
     file_obj = io.BytesIO(audio_bytes)
     file_obj.name = filename or "voice.m4a"
 
-    if language == "kn":
-        prompt_hint = "ನಮಸ್ಕಾರ, ಹೇ ಮೈಲೋ, ಹೇ ಮಿಲೋ, ತಮಾಷೆ, ಹವಾಮಾನ, ಚೆನ್ನಾಗಿದ್ದೀರಾ."
-    elif language == "en":
-        prompt_hint = "Hey Milo, Hi Milo, what's the weather today, tell me a joke."
-    else:
-        prompt_hint = "Hey Milo, ಹೇ ಮೈಲೋ."
     kwargs: dict = {
         "file": (file_obj.name, audio_bytes),
         "model": settings.groq_stt_model,
         "response_format": "verbose_json",
-        "prompt": prompt_hint,
         "temperature": 0.0,
     }
+    if is_wake_check:
+        if language == "kn":
+            kwargs["prompt"] = "ನಮಸ್ಕಾರ, ಹೇ ಮೈಲೋ, ಹೇ ಮಿಲೋ."
+        elif language == "en":
+            kwargs["prompt"] = "Hey Milo, Hi Milo."
+        else:
+            kwargs["prompt"] = "Hey Milo, ಹೇ ಮೈಲೋ."
+    elif language == "kn":
+        # Keep active Kannada transcription in Kannada script without biasing next words
+        kwargs["prompt"] = "ಕನ್ನಡ."
+
     if language in ("en", "kn"):
         kwargs["language"] = language
 

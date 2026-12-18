@@ -84,7 +84,7 @@ interface MiloContextValue {
   clearStoryCandidate: () => void;
   toggleWakeWord: () => Promise<void>;
   startConversation: (options?: { greet?: boolean; navigateToChat?: boolean }) => Promise<void>;
-  stopActiveVoice: (returnToStandby?: boolean) => Promise<void>;
+  stopActiveVoice: (returnToStandby?: boolean, preserveSpeech?: boolean) => Promise<void>;
   submitOrInterruptVoice: () => Promise<void>;
   handleChatFocus: () => void;
   handleChatBlur: () => void;
@@ -356,7 +356,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         }
       } finally {
         if (seq === speechSeqRef.current) {
-          await sleep(220);
+          await sleep(450);
           speakingRef.current = false;
           setVoiceSpeaking(false);
           setOrbExpression((prev) => (prev === "care" ? "care" : "calm"));
@@ -419,9 +419,16 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   const sendChatTurn = useCallback(
     async (textToSend: string, isJokeReq = false) => {
       const clean = textToSend.trim();
-      if (!clean || processingRef.current) return;
+      if (!clean) return;
       const autoJoke =
         isJokeReq || /\b(?:joke|funny|laugh)\b|ತಮಾಷೆ|ಹಾಸ್ಯ|ನಗು/i.test(clean);
+
+      // Cancel any active background voice loop cleanly so typed chat / joke taps never get dropped
+      loopGenRef.current += 1;
+      speechSeqRef.current += 1;
+      await stopMiloSpeech();
+      speakingRef.current = false;
+      setVoiceSpeaking(false);
 
       let activeSenior = seniorRef.current;
       if (!activeSenior) {
@@ -659,7 +666,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
   );
 
   const stopActiveVoice = useCallback(
-    async (returnToStandby = false) => {
+    async (returnToStandby = false, preserveSpeech = false) => {
       loopGenRef.current += 1;
       manualForceSubmitRef.current = false;
       await stopMiloSpeech();
@@ -675,16 +682,20 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
           : "off";
       setVoiceMode(nextMode);
       setConversationPhase(nextMode === "standby" ? "wake_listening" : "idle");
-      setOrbState(
-        "calm",
-        nextMode === "standby"
-          ? languageRef.current === "kn"
-            ? 'ಸ್ಟ್ಯಾಂಡ್‌ಬೈನಲ್ಲಿದ್ದೇನೆ — ಬೇಕಾದಾಗ "ಹೇ ಮಿಲೋ" ಎನ್ನಿ.'
-            : 'On standby — just say "Hey Milo" whenever you want to talk.'
-          : languageRef.current === "kn"
-          ? "ಧ್ವನಿ ವಿರಾಮದಲ್ಲಿದೆ — ಮಾತನಾಡಲು ಮೈಕ್ ಒತ್ತಿ."
-          : "Voice paused — tap Mic anytime to talk."
-      );
+      if (!preserveSpeech) {
+        setOrbState(
+          "calm",
+          nextMode === "standby"
+            ? languageRef.current === "kn"
+              ? 'ಸ್ಟ್ಯಾಂಡ್‌ಬೈನಲ್ಲಿದ್ದೇನೆ — ಬೇಕಾದಾಗ "ಹೇ ಮಿಲೋ" ಎನ್ನಿ.'
+              : 'On standby — just say "Hey Milo" whenever you want to talk.'
+            : languageRef.current === "kn"
+            ? "ಧ್ವನಿ ವಿರಾಮದಲ್ಲಿದೆ — ಮಾತನಾಡಲು ಮೈಕ್ ಒತ್ತಿ."
+            : "Voice paused — tap Mic anytime to talk."
+        );
+      } else {
+        setOrbExpression("calm");
+      }
       if (nextMode === "standby") {
         setLoopTick((n) => n + 1);
       }
@@ -823,12 +834,14 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             ambientDb = ambientDb === null ? meter : ambientDb * 0.7 + meter * 0.3;
           } else if (!speechActive) {
             ambientDb = ambientDb === null ? meter : ambientDb * 0.85 + meter * 0.15;
-            const startThreshold = Math.min(-10, ambientDb + 7.5);
+            const minRiseDb = mode === "conversation" ? 9.0 : 7.5;
+            const requiredFrames = mode === "conversation" ? 3 : 2;
+            const startThreshold = Math.min(-10, ambientDb + minRiseDb);
             if (meter > startThreshold) {
               voicedFrames += 1;
               speechPeakDb = Math.max(speechPeakDb, meter);
               lastSpeechAt = now;
-              if (voicedFrames >= 2) {
+              if (voicedFrames >= requiredFrames) {
                 speechActive = true;
               }
             } else {
@@ -836,7 +849,7 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
             }
           } else {
             speechPeakDb = Math.max(speechPeakDb, meter);
-            const stopThreshold = Math.max((ambientDb ?? -45) + 5.0, speechPeakDb - 13);
+            const stopThreshold = Math.max((ambientDb ?? -45) + 5.0, speechPeakDb - 14);
             if (meter > stopThreshold) {
               lastSpeechAt = now;
             }
@@ -858,28 +871,28 @@ export function MiloProvider({ children }: { children: React.ReactNode }) {
         } else if (mode === "standby") {
           if (
             speechActive &&
-            st.durationMillis >= 400 &&
-            (now - lastSpeechAt >= 420 || st.durationMillis >= 3800)
+            st.durationMillis >= 450 &&
+            (now - lastSpeechAt >= 520 || st.durationMillis >= 4200)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 16 && st.durationMillis >= 2500) {
+          } else if (noMeterPolls >= 16 && st.durationMillis >= 2600) {
             // Fallback for Android devices where hardware metering isn't reported
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 2200) {
+          } else if (!speechActive && st.durationMillis >= 2400) {
             action = "recycle";
           }
         } else {
-          // Active human-like conversation mode
+          // Active conversation mode: allow 900ms natural pause so sentences are never cut in half
           if (
             speechActive &&
-            st.durationMillis >= 400 &&
-            (now - lastSpeechAt >= 420 || st.durationMillis >= 7000)
+            st.durationMillis >= 600 &&
+            (now - lastSpeechAt >= 900 || st.durationMillis >= 9000)
           ) {
             action = "transcribe";
-          } else if (noMeterPolls >= 20 && st.durationMillis >= 2800) {
+          } else if (noMeterPolls >= 22 && st.durationMillis >= 3200) {
             // Fallback for Android devices where hardware metering is unavailable
             action = "transcribe";
-          } else if (!speechActive && st.durationMillis >= 6500) {
+          } else if (!speechActive && st.durationMillis >= 7000) {
             action = "recycle";
           }
         }

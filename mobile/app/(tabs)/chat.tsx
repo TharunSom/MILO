@@ -91,7 +91,7 @@ export default function TalkStudioScreen() {
   const openKeyboardMode = () => {
     setShowTranscript(true);
     if (voiceMode === "conversation" && !sendingChat && !voiceSpeaking) {
-      void stopActiveVoice(false);
+      void stopActiveVoice(false, true);
     }
   };
 
@@ -161,7 +161,8 @@ export default function TalkStudioScreen() {
     <LinearGradient colors={["#050B0C", "#0B1B1D", "#050B0C"]} style={{ flex: 1 }}>
       <SafeAreaView edges={["top"]} style={{ flex: 1 }}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          behavior="padding"
+          keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 10}
           style={{ flex: 1 }}
         >
           {/* Minimal Immersive Top Bar */}

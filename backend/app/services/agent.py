@@ -1,5 +1,6 @@
 import json
 import random
+from datetime import datetime, timedelta, timezone
 from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
@@ -14,6 +15,7 @@ from app.services.safety import (
     evaluate_safety_signals,
 )
 from app.services.weather import extract_weather_city, get_live_weather_sync, is_weather_query
+from app.services.world_search import fetch_world_knowledge_sync, needs_world_lookup
 
 _JOKE_TOPICS = (
     "morning filter coffee or masala chai",
@@ -46,6 +48,7 @@ class MiloAgentState(TypedDict, total=False):
     recent_history: list[dict[str, str]]
     latest_wellbeing: str | None
     live_weather: dict[str, Any] | None
+    world_knowledge: str | None
     joke_topic: str | None
     reply: str
     orb_expression: str
@@ -126,6 +129,11 @@ def run_milo_agent(
             if is_weather_query(state["user_message"])
             else None
         )
+        world_knowledge = (
+            fetch_world_knowledge_sync(state["user_message"])
+            if live_weather is None and needs_world_lookup(state["user_message"])
+            else None
+        )
         msg_lower = state["user_message"].lower()
         wants_joke = state["request_joke"] or any(
             k in msg_lower for k in ("joke", "funny", "laugh", "ತಮಾಷೆ", "ಹಾಸ್ಯ", "ನಗು")
@@ -137,6 +145,7 @@ def run_milo_agent(
             "recent_history": history,
             "latest_wellbeing": wellbeing_str,
             "live_weather": live_weather,
+            "world_knowledge": world_knowledge,
             "joke_topic": joke_topic,
         }
 
@@ -175,6 +184,8 @@ def run_milo_agent(
             "Vary topics widely every time and do NOT tell robot jokes unless the user explicitly asks for a robot joke. Set orb_expression='laugh' and is_joke=true.\n"
             "- If live_weather is provided in Context JSON, directly share the accurate real temperature (°C), sky condition, "
             "and today's high/low or rain advice naturally in your answer.\n"
+            "- If world_knowledge is provided in Context JSON (or for any outside-world question about news, sports, prices, places, history, festivals, "
+            "or general facts), use it along with your broad knowledge and current_datetime_ist to give a helpful, accurate real-world answer.\n"
             "- If safety_triggered is true, set orb_expression='care', respond with deep warmth and zero judgment, "
             "and gently include Tele-MANAS 14416 (and 112 for physical emergencies).\n"
             "- If the user shares a meaningful personal memory or life story (childhood, family, career, travel, festival), "
@@ -187,16 +198,21 @@ def run_milo_agent(
             '"story_candidate": {"title": string, "story_text": string, "era_or_tag": string}|null}'
         )
 
+        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30))).strftime(
+            "%A, %d %b %Y, %I:%M %p IST"
+        )
         context_block = {
             "senior_preferred_name": state["senior_name"],
             "city": state.get("city"),
             "interests": state.get("interests", []),
+            "current_datetime_ist": ist_now,
             "language": lang_label,
             "response_length_instruction": length_guide,
             "current_app_screen": state["screen_context"],
             "request_joke": state["request_joke"],
             "joke_topic_suggestion": state.get("joke_topic"),
             "live_weather": state.get("live_weather"),
+            "world_knowledge": state.get("world_knowledge"),
             "safety_triggered": state.get("safety_triggered", False),
             "support_resource": state.get("support_resource"),
             "recalled_semantic_memories": state.get("recalled_memories", []),

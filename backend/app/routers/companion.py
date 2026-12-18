@@ -242,6 +242,7 @@ async def speech_to_text(
             raw,
             filename=audio.filename or "voice.m4a",
             language=language,
+            is_wake_check=True,
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -291,6 +292,7 @@ async def _execute_voice_converse_turn(
             audio_bytes,
             filename=filename or "voice.m4a",
             language=lang,
+            is_wake_check=False,
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -389,6 +391,7 @@ async def speech_to_text_json(payload: VoiceSttJsonRequest):
             raw,
             filename=payload.filename or "voice.m4a",
             language=payload.language,
+            is_wake_check=True,
         )
     except ServiceNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

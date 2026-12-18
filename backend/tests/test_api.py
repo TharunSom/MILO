@@ -11,6 +11,7 @@ from app.services import agent as agent_module
 from app.services import voice as voice_module
 from app.services.safety import evaluate_safety_signals
 from app.services.weather import extract_weather_city, is_weather_query
+from app.services.world_search import needs_world_lookup
 
 
 def setup_test_db(tmp_path: Path):
@@ -266,7 +267,7 @@ def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(
             companion_router,
             "transcribe_audio_bytes",
-            lambda raw, filename="voice.m4a", language=None: {
+            lambda raw, filename="voice.m4a", language=None, **kwargs: {
                 "text": "ಹೇ ಮೈಲೋ ನನಗೊಂದು ತಮಾಷೆ ಹೇಳು",
                 "detected_language": "kn",
             },
@@ -290,7 +291,7 @@ def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(
             companion_router,
             "transcribe_audio_bytes",
-            lambda raw, filename="voice.m4a", language=None: {
+            lambda raw, filename="voice.m4a", language=None, **kwargs: {
                 "text": "ಮೈಲೋ ಸಾಕು",
                 "detected_language": "kn",
             },
@@ -310,7 +311,7 @@ def test_voice_converse_and_kannada_checkin(tmp_path: Path, monkeypatch):
         monkeypatch.setattr(
             companion_router,
             "transcribe_audio_bytes",
-            lambda raw, filename="voice.m4a", language=None: {
+            lambda raw, filename="voice.m4a", language=None, **kwargs: {
                 "text": "Hey Milo",
                 "detected_language": "en",
             },
@@ -409,3 +410,58 @@ def test_whisper_noise_filter():
     assert voice_module._is_whisper_noise("Hãy subscribe cho kênh Ghiền Mì Gõ", []) is True
     assert voice_module._is_whisper_noise("Oh...", [Seg(0.85)]) is True
     assert voice_module._is_whisper_noise("Hey Milo", [Seg(0.05)]) is False
+
+
+def test_world_knowledge_detection_and_injection(tmp_path: Path, monkeypatch):
+    assert needs_world_lookup("Who is the Prime Minister of India?") is True
+    assert needs_world_lookup("ಭಾರತದ ರಾಜಧಾನಿ ಯಾವುದು?") is True
+    assert needs_world_lookup("Tell me a joke") is False
+
+    captured_prompts: list[str] = []
+    monkeypatch.setattr(
+        agent_module,
+        "fetch_world_knowledge_sync",
+        lambda q: "New Delhi is the capital of India.",
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "generate_structured_json",
+        lambda system_prompt, user_prompt: (
+            captured_prompts.append(user_prompt),
+            {
+                "reply": "The capital of India is New Delhi!",
+                "orb_expression": "calm",
+                "is_joke": False,
+                "memory_fact_to_save": None,
+                "memory_category": "personal",
+                "story_candidate": None,
+            },
+        )[1],
+    )
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'test_world.db'}")
+    setup_test_db(tmp_path)
+    factory = get_session_factory()
+    assert factory is not None
+    db = factory()
+    try:
+        senior = SeniorProfile(
+            full_name="Mohan Rao",
+            preferred_name="Appa",
+            preferred_language="en",
+            response_length="balanced",
+        )
+        db.add(senior)
+        db.commit()
+        db.refresh(senior)
+        res = agent_module.run_milo_agent(
+            db=db,
+            senior=senior,
+            user_message="What is the capital of India?",
+            language="en",
+            screen_context="chat",
+        )
+        assert "New Delhi" in res["reply"]
+        assert "New Delhi is the capital of India." in captured_prompts[0]
+        assert "current_datetime_ist" in captured_prompts[0]
+    finally:
+        db.close()

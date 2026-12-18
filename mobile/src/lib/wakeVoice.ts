@@ -1,22 +1,22 @@
 import { RecordingPresets, type RecordingOptions } from "expo-audio";
 
 /**
- * Low-bandwidth mono 16kHz recording preset with real-time metering enabled
- * for voice-activity detection (VAD) and fast Groq Whisper uploads.
+ * High-clarity mono 44.1kHz recording preset with real-time metering enabled
+ * so Groq Whisper receives crisp human consonants instead of muffled 16kHz audio.
  */
 export const MILO_VOICE_RECORDING_OPTIONS: RecordingOptions = {
   ...RecordingPresets.HIGH_QUALITY,
-  sampleRate: 16000,
+  sampleRate: 44100,
   numberOfChannels: 1,
-  bitRate: 64000,
+  bitRate: 96000,
   isMeteringEnabled: true,
   android: {
     ...RecordingPresets.HIGH_QUALITY.android,
-    sampleRate: 16000,
+    sampleRate: 44100,
   },
   ios: {
     ...RecordingPresets.HIGH_QUALITY.ios,
-    sampleRate: 16000,
+    sampleRate: 44100,
   },
 };
 
